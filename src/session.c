@@ -18,7 +18,6 @@
 #include <zephyr/logging/log.h>
 #include <zephyr/net/mqtt.h>
 #include <zephyr/net/socket.h>
-#include <zephyr/settings/settings.h>
 
 #include "internal.h"
 
@@ -43,8 +42,6 @@ static bool connected;
 static int connack_result = -EINPROGRESS;
 static uint16_t next_mid;
 static uint16_t store_mid;
-static uint16_t manifest_mid;
-static char manifest_sent[80];
 
 /* A command waiting to be run once mqtt_input() returns. */
 static struct {
@@ -59,20 +56,6 @@ static struct {
 	uint8_t payload[CONFIG_PKZ_CMD_MAX_SIZE];
 	size_t len;
 } cmd_in;
-
-static int mh_set(const char *name, size_t len, settings_read_cb read_cb, void *cb_arg)
-{
-	ssize_t n;
-
-	if (len >= sizeof(manifest_sent)) {
-		return -ENOSPC;
-	}
-	n = read_cb(cb_arg, manifest_sent, len);
-	manifest_sent[MAX(n, 0)] = '\0';
-	return n < 0 ? n : 0;
-}
-
-SETTINGS_STATIC_HANDLER_DEFINE(pkz_mh, "pkz/mh", NULL, mh_set, NULL, NULL);
 
 static uint16_t mid(void)
 {
@@ -205,10 +188,6 @@ static void on_event(struct mqtt_client *c, const struct mqtt_evt *evt)
 			pkz_store_ack();
 			store_mid = 0;
 			pkz_signal(PKZ_F_STORE);
-		} else if (id == manifest_mid && manifest_mid != 0) {
-			manifest_mid = 0;
-			strcpy(manifest_sent, pkz_manifest.hash);
-			(void)settings_save_one("pkz/mh", manifest_sent, strlen(manifest_sent));
 		}
 		break;
 	}
@@ -265,7 +244,7 @@ static int wait_connack(void)
 	return connack_result == 0 ? 0 : -ECONNREFUSED;
 }
 
-/* manifest (if the broker lacks this one), settings, state, then the store. */
+/* settings, state, then the store (protocol section 3). */
 static int connect_sequence(void)
 {
 	struct mqtt_topic sub_topic;
@@ -284,14 +263,6 @@ static int connect_sequence(void)
 	ret = mqtt_subscribe(&client, &subs);
 	if (ret < 0) {
 		return ret;
-	}
-
-	if (strcmp(manifest_sent, pkz_manifest.hash) != 0) {
-		ret = pkz_publish("manifest", pkz_manifest.doc, pkz_manifest.doc_len, true);
-		if (ret < 0) {
-			return ret;
-		}
-		manifest_mid = ret;
 	}
 
 	pkz_writer_init(&w, pkz_msg_buf, sizeof(pkz_msg_buf));
@@ -398,17 +369,17 @@ int pkz_session_open(void)
 
 void pkz_session_close(void)
 {
-	/* With the will, so the network sees the device go offline. */
-	struct mqtt_disconnect_param d = {.reason_code = MQTT_DISCONNECT_WITH_WILL_MSG};
+	struct mqtt_disconnect_param d = {.reason_code = MQTT_DISCONNECT_NORMAL};
 
 	if (connected) {
+		/* A clean disconnect publishes no will, so say offline first. */
+		(void)pkz_publish("state", will_payload, will_message.size, true);
 		(void)mqtt_disconnect(&client, &d);
 	} else {
 		(void)mqtt_abort(&client);
 	}
 	connected = false;
 	store_mid = 0;
-	manifest_mid = 0;
 	pkz_store_rewind();
 }
 

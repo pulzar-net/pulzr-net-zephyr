@@ -23,7 +23,7 @@ static int cmd_status(const struct shell *sh, size_t argc, char **argv)
 	shell_print(sh, "remote:    %s", st.remote ? "on" : "off (local only)");
 	shell_print(sh, "seq:       %u", st.seq);
 	shell_print(sh, "store:     %u to send, %u dropped", st.store_pending, st.store_dropped);
-	shell_print(sh, "manifest:  %s", pkz_manifest.hash);
+	shell_print(sh, "package:   %s", pkz_manifest.package);
 	if (st.last_error != 0) {
 		shell_print(sh, "last error: %d", st.last_error);
 	}

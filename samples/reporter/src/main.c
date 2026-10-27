@@ -107,7 +107,7 @@ int main(void)
 			struct pkz_kv data[] = { PKZ_KV_INT("seconds", DOOR_HELD_S) };
 
 			held = true;
-			pkz_event("door.held", data, ARRAY_SIZE(data));
+			pkz_event("door.held", PKZ_SEV_WARNING, data, ARRAY_SIZE(data));
 		}
 
 		if (pkz_setting_num("sample.seconds", &seconds) < 0) {

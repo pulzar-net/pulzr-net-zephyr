@@ -4,14 +4,16 @@
 
 """Turn a package's device.json and commands.json into the SDK's C tables.
 
-The output is pkz_manifest_gen.c, which defines `pkz_manifest` (fields,
-events, commands, the settings schema, and the manifest document as the CBOR
-the device publishes, with its SHA-256), and pkz_manifest_gen.h, which declares
-each command's params schema for PKZ_COMMAND_DEFINE().
+The output is pkz_manifest_gen.c, which defines `pkz_manifest`, and
+pkz_manifest_gen.h, which declares each command's params check for
+PKZ_COMMAND_DEFINE(). They hold only what the device runs by: the fields it
+reports with their deadbands and heartbeats, each command's params check and
+remote flag, the settings check, and the package hash (state.package). What the
+data means and how it is shown stays in the package, on the network.
 
-Schemas are checked against the subset the SDK enforces on the device. A
-keyword outside it is an error rather than a rule the device would silently
-not check.
+The checks cover the part of JSON Schema the device models. Other keywords
+(minProperties, pattern and the like) are left to the network, which checks
+params against the whole schema before it sends a command.
 """
 
 import argparse
@@ -21,20 +23,10 @@ import re
 import sys
 from pathlib import Path
 
-import cbor2
-
 FIELD_TYPES = {"number": "PKZ_FIELD_NUMBER", "int": "PKZ_FIELD_INT", "bool": "PKZ_FIELD_BOOL"}
-SEVERITIES = {"info": "PKZ_SEV_INFO", "warning": "PKZ_SEV_WARNING",
-              "critical": "PKZ_SEV_CRITICAL"}
-ROLES = {"operator": "PKZ_ROLE_OPERATOR", "owner": "PKZ_ROLE_OWNER"}
 SCHEMA_TYPES = {"number": "PKZ_T_NUMBER", "integer": "PKZ_T_INT", "boolean": "PKZ_T_BOOL",
-                "string": "PKZ_T_STRING"}
-# Keywords that only describe, for people and the console; nothing to enforce.
-ANNOTATIONS = {"title", "description", "label", "unit", "examples", "$comment", "readOnly",
-               "quantity"}
-PROP_KEYWORDS = {"type", "enum", "minimum", "maximum", "maxLength", "default"} | ANNOTATIONS
-OBJECT_KEYWORDS = {"type", "properties", "required", "additionalProperties"} | ANNOTATIONS
-DEFAULT_EXPIRY = 30
+                "string": "PKZ_T_STRING", "object": "PKZ_T_OBJECT", "array": "PKZ_T_ARRAY",
+                "null": "PKZ_T_NULL"}
 
 
 class ManifestError(Exception):
@@ -53,59 +45,68 @@ def c_num(x):
     return repr(float(x))
 
 
-def check_keys(where, obj, allowed):
-    extra = set(obj) - allowed
-    extra = {k for k in extra if not k.startswith("x-")}
-    if extra:
-        raise ManifestError(f"{where}: not supported on the device: {', '.join(sorted(extra))}")
+def package_hash(device_bytes, commands_bytes):
+    """state.package: device.json, one zero byte, then commands.json, as published."""
+    return "sha256:" + hashlib.sha256(device_bytes + b"\0" + commands_bytes).hexdigest()
 
 
-def schema_tables(where, schema, prefix, out):
-    """Emit a pkz_schema for an object schema; returns the C expression for it."""
-    if schema is None:
-        return "NULL"
-    if schema.get("type", "object") != "object":
-        raise ManifestError(f"{where}: must be an object schema")
-    check_keys(where, schema, OBJECT_KEYWORDS)
-    props = schema.get("properties", {})
-    required = set(schema.get("required", []))
-    missing = required - set(props)
-    if missing:
-        raise ManifestError(f"{where}: required but not described: {', '.join(sorted(missing))}")
-    additional = schema.get("additionalProperties", True)
-    if not isinstance(additional, bool):
-        raise ManifestError(f"{where}: additionalProperties must be true or false")
+class Emitter:
+    def __init__(self):
+        self.out = []
+        self.n = 0
 
-    rows = []
-    for name, p in props.items():
-        pw = f"{where}.{name}"
-        check_keys(pw, p, PROP_KEYWORDS)
+    def name(self, hint):
+        self.n += 1
+        return f"pkz_{ident(hint)}_{self.n}"
+
+    def prop(self, where, name, p, required=False):
+        """Emit the initializer for one value's check."""
+        if not isinstance(p, dict):
+            raise ManifestError(f"{where}: a schema must be an object")
         ptype = p.get("type")
+        if isinstance(ptype, list):
+            # Several types: the device checks none of them.
+            ptype = None
         enums = p.get("enum")
-        if ptype is None and enums is not None:
+        if ptype is None and enums is not None and all(isinstance(e, str) for e in enums):
             ptype = "string"
-        if ptype not in SCHEMA_TYPES:
-            raise ManifestError(f"{pw}: type must be one of {', '.join(SCHEMA_TYPES)}")
-        fields = [f".name = {c_str(name)}", f".type = {SCHEMA_TYPES[ptype]}"]
-        if name in required:
+        if ptype is None and "properties" in p:
+            ptype = "object"
+        if ptype is None and "items" in p:
+            ptype = "array"
+        if ptype is not None and ptype not in SCHEMA_TYPES:
+            raise ManifestError(f"{where}: unknown type {ptype!r}")
+
+        fields = [f".name = {c_str(name) if name is not None else 'NULL'}",
+                  f".type = {SCHEMA_TYPES[ptype] if ptype else 'PKZ_T_NONE'}"]
+        if required:
             fields.append(".required = true")
-        for kw, flag in (("minimum", "min"), ("maximum", "max")):
-            if kw in p:
-                if ptype not in ("number", "integer"):
-                    raise ManifestError(f"{pw}: {kw} applies to numbers")
-                fields += [f".has_{flag} = true", f".{flag} = {c_num(p[kw])}"]
-        if enums is not None:
-            if ptype != "string" or not all(isinstance(e, str) for e in enums):
-                raise ManifestError(f"{pw}: only string enums are supported")
-            arr = f"{prefix}_{ident(name)}_enum"
-            out.append(f"static const char *const {arr}[] = {{"
-                       f"{', '.join(c_str(e) for e in enums)}}};")
-            fields += [f".enums = {arr}", f".n_enums = {len(enums)}"]
-        if "maxLength" in p:
-            if ptype != "string":
-                raise ManifestError(f"{pw}: maxLength applies to strings")
-            fields.append(f".max_len = {int(p['maxLength'])}")
-        if "default" in p:
+        if ptype in ("number", "integer"):
+            for kw, flag in (("minimum", "min"), ("maximum", "max")):
+                if kw in p:
+                    fields += [f".has_{flag} = true", f".{flag} = {c_num(p[kw])}"]
+        if ptype == "string":
+            if enums is not None and all(isinstance(e, str) for e in enums):
+                arr = self.name(f"{where}_enum")
+                self.out.append(f"static const char *const {arr}[] = {{"
+                                f"{', '.join(c_str(e) for e in enums)}}};")
+                fields += [f".enums = {arr}", f".n_enums = {len(enums)}"]
+            if "maxLength" in p:
+                fields.append(f".max_len = {int(p['maxLength'])}")
+        if ptype == "array":
+            if "minItems" in p:
+                fields.append(f".min_items = {int(p['minItems'])}")
+            if "maxItems" in p:
+                fields.append(f".max_items = {int(p['maxItems'])}")
+            items = p.get("items")
+            if isinstance(items, dict):
+                item = self.name(f"{where}_items")
+                init = self.prop(f"{where}[]", None, items)
+                self.out.append(f"static const struct pkz_schema_prop {item} = {init};")
+                fields.append(f".items = &{item}")
+        if ptype == "object" and "properties" in p:
+            fields.append(f".object = &{self.schema(where, p)}")
+        if "default" in p and ptype in ("number", "integer", "boolean", "string"):
             d = p["default"]
             fields.append(".has_default = true")
             if ptype == "string":
@@ -114,23 +115,41 @@ def schema_tables(where, schema, prefix, out):
                 fields.append(f".dflt = {1.0 if d else 0.0}")
             else:
                 fields.append(f".dflt = {c_num(d)}")
-        rows.append("\t{ " + ", ".join(fields) + " },")
+        return "{ " + ", ".join(fields) + " }"
 
-    props_name = f"{prefix}_props"
-    if rows:
-        out.append(f"static const struct pkz_schema_prop {props_name}[] = {{")
-        out += rows
-        out.append("};")
-    return (f"{{ .props = {props_name if rows else 'NULL'}, .n_props = {len(rows)}, "
-            f".additional = {'true' if additional else 'false'} }}")
+    def schema(self, where, schema, cname=None, static=True):
+        """Emit a pkz_schema for an object schema; returns its C name."""
+        if schema.get("type", "object") != "object":
+            raise ManifestError(f"{where}: must be an object schema")
+        props = schema.get("properties", {})
+        required = set(schema.get("required", []))
+        rows = [self.prop(f"{where}.{k}", k, v, k in required) for k, v in props.items()]
+        # additionalProperties as a schema is a check the device leaves to the network.
+        additional = schema.get("additionalProperties", True) is not False
+
+        props_name = self.name(f"{where}_props")
+        if rows:
+            self.out.append(f"static const struct pkz_schema_prop {props_name}[] = {{")
+            self.out += [f"\t{r}," for r in rows]
+            self.out.append("};")
+        cname = cname or self.name(where)
+        self.out.append(f"{'static ' if static else ''}const struct pkz_schema {cname} = {{ "
+                        f".props = {props_name if rows else 'NULL'}, .n_props = {len(rows)}, "
+                        f".additional = {'true' if additional else 'false'} }};")
+        return cname
 
 
-def generate(device, commands, source_name="device.json"):
-    """Return (c_source, header) for a package."""
+def generate(device_bytes, commands_bytes):
+    """Return (c_source, header) for a package's files as bytes."""
+    try:
+        device = json.loads(device_bytes)
+        commands = json.loads(commands_bytes) if commands_bytes.strip() else []
+    except json.JSONDecodeError as e:
+        raise ManifestError(str(e)) from e
     if device.get("transport") not in (None, "ip"):
         raise ManifestError("device.json: transport must be ip for this SDK")
 
-    out = []
+    em = Emitter()
     hdr = []
 
     fields = []
@@ -146,50 +165,27 @@ def generate(device, commands, source_name="device.json"):
                       f".deadband = {c_num(f.get('deadband', 0))}, "
                       f".heartbeat = {int(f.get('heartbeat', 0))} }},")
 
-    events = []
-    for e in device.get("events", []):
-        sev = e.get("severity", "info")
-        if sev not in SEVERITIES:
-            raise ManifestError(f"events.{e.get('name')}: severity must be one of "
-                                f"{', '.join(SEVERITIES)}")
-        events.append(f"\t{{ .name = {c_str(e['name'])}, .sev = {SEVERITIES[sev]} }},")
-
     cmds = []
     for c in commands:
         name = c.get("name")
         if not name:
             raise ManifestError("commands: a command without a name")
-        role = c.get("role", "owner")
-        if role not in ROLES:
-            raise ManifestError(f"commands.{name}: role must be operator or owner")
         sname = f"pkz_schema_cmd_{ident(name)}"
-        expr = schema_tables(f"commands.{name}.params", c.get("params", {"type": "object"}),
-                             f"cmd_{ident(name)}", out)
-        out.append(f"const struct pkz_schema {sname} = {expr};")
+        em.schema(f"cmd_{name}", c.get("params", {"type": "object"}), sname, static=False)
         hdr.append(f"extern const struct pkz_schema {sname};")
-        cmds.append(f"\t{{ .name = {c_str(name)}, .role = {ROLES[role]}, "
+        cmds.append(f"\t{{ .name = {c_str(name)}, "
                     f".remote = {'true' if c.get('remote', True) else 'false'}, "
-                    f".expiry_s = {int(c.get('expirySeconds', DEFAULT_EXPIRY))}, "
                     f".params = &{sname} }},")
 
-    settings_expr = schema_tables("settings", device.get("settings"), "settings", out)
-    if settings_expr != "NULL":
-        out.append(f"static const struct pkz_schema settings = {settings_expr};")
-
-    # The document is published exactly as these bytes; the hash names them.
-    doc = cbor2.dumps({"device": device, "commands": commands})
-    digest = "sha256:" + hashlib.sha256(doc).hexdigest()
-    doc_rows = [", ".join(f"0x{b:02x}" for b in doc[i:i + 16]) + ","
-                for i in range(0, len(doc), 16)]
-
-    ui_port = int(device.get("ui", {}).get("port", 0))
+    settings = None
+    if "settings" in device:
+        settings = em.schema("settings", device["settings"])
     n_settings = len(device.get("settings", {}).get("properties", {}))
 
     c = [
-        f"/* Generated by west pkz manifest from {source_name} and its commands.json. */",
-        "/* Do not edit: change the JSON and rebuild. */",
+        "/* Generated by west pkz manifest from device.json and commands.json. */",
+        "/* Do not edit: change the package and rebuild. */",
         "",
-        "#include <stdint.h>",
         "#include <zephyr/toolchain.h>",
         "#include <parkeze/pkz_manifest.h>",
         '#include "pkz_manifest_gen.h"',
@@ -199,29 +195,20 @@ def generate(device, commands, source_name="device.json"):
         f"BUILD_ASSERT({n_settings} <= CONFIG_PKZ_SETTINGS_MAX, "
         '"raise CONFIG_PKZ_SETTINGS_MAX");',
         "",
-    ]
-    c += out
-    c.append("")
+    ] + em.out + [""]
     if fields:
         c += ["static const struct pkz_field fields[] = {"] + fields + ["};"]
-    if events:
-        c += ["static const struct pkz_event_def events[] = {"] + events + ["};"]
     if cmds:
         c += ["static const struct pkz_command_def commands[] = {"] + cmds + ["};"]
-    c += ["static const uint8_t doc[] = {"] + ["\t" + r for r in doc_rows] + ["};", ""]
     c += [
+        "",
         "const struct pkz_manifest pkz_manifest = {",
         f"\t.fields = {'fields' if fields else 'NULL'},",
         f"\t.n_fields = {len(fields)},",
-        f"\t.events = {'events' if events else 'NULL'},",
-        f"\t.n_events = {len(events)},",
         f"\t.commands = {'commands' if cmds else 'NULL'},",
         f"\t.n_commands = {len(cmds)},",
-        f"\t.settings = {'&settings' if settings_expr != 'NULL' else 'NULL'},",
-        "\t.doc = doc,",
-        "\t.doc_len = sizeof(doc),",
-        f"\t.hash = {c_str(digest)},",
-        f"\t.ui_port = {ui_port},",
+        f"\t.settings = {'&' + settings if settings else 'NULL'},",
+        f"\t.package = {c_str(package_hash(device_bytes, commands_bytes))},",
         "};",
         "",
     ]
@@ -239,13 +226,6 @@ def generate(device, commands, source_name="device.json"):
     return "\n".join(c), "\n".join(h)
 
 
-def load(path):
-    try:
-        return json.loads(Path(path).read_text())
-    except (OSError, json.JSONDecodeError) as e:
-        raise ManifestError(f"{path}: {e}") from e
-
-
 def write_if_changed(path, text):
     # Leaves an unchanged file alone so the build does not recompile it.
     if not path.exists() or path.read_text() != text:
@@ -260,10 +240,10 @@ def main(argv=None):
     args = ap.parse_args(argv)
 
     try:
-        device = load(args.device)
-        commands = load(args.commands) if args.commands else []
-        c, h = generate(device, commands, Path(args.device).name)
-    except ManifestError as e:
+        device = Path(args.device).read_bytes()
+        commands = Path(args.commands).read_bytes() if args.commands else b""
+        c, h = generate(device, commands)
+    except (OSError, ManifestError) as e:
         print(f"pkz manifest: {e}", file=sys.stderr)
         return 1
 

@@ -102,7 +102,7 @@ const char *pkz_eui(void);
  * type decides how the value is sent. It goes out in the next up batch if it
  * moved past its deadband, or when its heartbeat is due.
  *
- * @retval -ENOENT the manifest has no such field
+ * @retval -ENOENT device.json has no such field
  */
 int pkz_report(const char *field, double value);
 
@@ -127,13 +127,14 @@ struct pkz_kv {
 #define PKZ_KV_STR(k, v)  { .key = (k), .type = PKZ_T_STRING, .str = (v) }
 
 /**
- * Raise an event named in the manifest, with its severity from there. The
- * data is copied, so this is safe from any thread, including a zbus listener.
+ * Raise an event: a name from the package's event list, and how much it
+ * matters (critical ones are what a phone is woken for). The name and data are
+ * copied, so this is safe from any thread, including a zbus listener.
  *
- * @retval -ENOENT the manifest has no such event
+ * @retval -EINVAL the name is empty or longer than CONFIG_PKZ_EVENT_NAME_MAX
  * @retval -ENOMEM the event queue or its string space is full
  */
-int pkz_event(const char *name, const struct pkz_kv *data, size_t n);
+int pkz_event(const char *name, enum pkz_sev sev, const struct pkz_kv *data, size_t n);
 
 /** The device's local/remote switch: whether it takes remote commands now. */
 void pkz_set_remote(bool remote);
@@ -148,7 +149,11 @@ int pkz_setting_set_num(const char *key, double v);
 int pkz_setting_set_bool(const char *key, bool v);
 int pkz_setting_set_str(const char *key, const char *v);
 
-/** Reboot into the staged image (from the install hook, or later). */
+/**
+ * Reboot into the staged image: from the install hook, or later from any
+ * thread once it is safe. The device says offline first. Returns only if
+ * nothing is staged.
+ */
 void pkz_ota_reboot(void);
 
 /** The running image is good: keep it rather than let MCUboot roll back. */
@@ -196,10 +201,12 @@ struct pkz_command {
 
 /**
  * Define a command handler. @p _name is the command's name in commands.json,
- * which also says its role, remote flag and expiry; @p _schema is the
- * generated schema for its params (or NULL to take any object). The SDK
- * refuses a remote: false command, and every command while the remote switch
- * is off, before the handler runs.
+ * which also says whether it is remote: false; @p _schema is the generated
+ * check for its params (or NULL to take any object). The SDK refuses a
+ * remote: false command, and every command while the remote switch is off,
+ * before the handler runs. The network has already checked the params against
+ * the whole schema and the sender's role; the device checks the part it models
+ * again (types, enums, bounds, required, items), and the handler the rest.
  */
 #define PKZ_COMMAND_DEFINE(_name, _schema, _handler)                                         \
 	static const STRUCT_SECTION_ITERABLE(pkz_command, _CONCAT(pkz_command_, _handler)) = { \

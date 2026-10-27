@@ -167,29 +167,140 @@ int pkz_val_doc(struct pkz_val *out, enum pkz_fmt fmt, const void *buf, size_t l
 	return 0;
 }
 
-int pkz_iter_init(struct pkz_iter *it, const struct pkz_val *obj)
+static bool json_space(char c)
 {
-	if (obj->type != PKZ_T_OBJECT) {
+	return c == ' ' || c == '\t' || c == '\r' || c == '\n';
+}
+
+/*
+ * One item of a JSON array. Zephyr's JSON library walks only objects member by
+ * member (and arrays only of objects, by descriptor), so an array's items are
+ * found here. The text was already lexed whole when its container's span was
+ * taken, so only the item boundaries are needed: a comma outside strings and
+ * outside nested brackets.
+ */
+static int json_item(struct pkz_iter *it, struct pkz_val *val)
+{
+	const char *p = it->jarr.pos;
+	const char *end = it->jarr.end;
+	const char *start, *stop;
+	int depth = 0;
+	bool in_str = false;
+	struct json_token tok = {0};
+
+	while (p < end && json_space(*p)) {
+		p++;
+	}
+	if (p >= end) {
+		return 0;
+	}
+	start = p;
+	for (; p < end; p++) {
+		if (in_str) {
+			if (*p == '\\') {
+				p++;
+			} else if (*p == '"') {
+				in_str = false;
+			}
+		} else if (*p == '"') {
+			in_str = true;
+		} else if (*p == '{' || *p == '[') {
+			depth++;
+		} else if (*p == '}' || *p == ']') {
+			depth--;
+		} else if (*p == ',' && depth == 0) {
+			break;
+		}
+	}
+	stop = p;
+	while (stop > start && json_space(stop[-1])) {
+		stop--;
+	}
+	it->jarr.pos = p < end ? p + 1 : end;
+
+	tok.start = (char *)start;
+	tok.end = (char *)stop;
+	switch (*start) {
+	case '{':
+		tok.type = JSON_TOK_OBJECT_START;
+		break;
+	case '[':
+		tok.type = JSON_TOK_ARRAY_START;
+		break;
+	case '"':
+		if (stop - start < 2) {
+			return -EINVAL;
+		}
+		tok.type = JSON_TOK_STRING;
+		tok.start++;
+		tok.end--;
+		break;
+	case 't':
+		tok.type = JSON_TOK_TRUE;
+		break;
+	case 'f':
+		tok.type = JSON_TOK_FALSE;
+		break;
+	case 'n':
+		tok.type = JSON_TOK_NULL;
+		break;
+	default:
+		tok.type = JSON_TOK_NUMBER;
+		break;
+	}
+	return json_scalar(&tok, val) < 0 ? -EINVAL : 1;
+}
+
+int pkz_iter_init(struct pkz_iter *it, const struct pkz_val *v)
+{
+	if (v->type != PKZ_T_OBJECT && v->type != PKZ_T_ARRAY) {
 		return -EINVAL;
 	}
-	it->fmt = obj->fmt;
-	if (obj->fmt == PKZ_FMT_JSON) {
+	it->fmt = v->fmt;
+	it->array = v->type == PKZ_T_ARRAY;
+	it->index = 0;
+	if (v->fmt == PKZ_FMT_JSON) {
+		if (it->array) {
+			/* Inside the brackets. */
+			it->jarr.pos = v->str + 1;
+			it->jarr.end = v->str + v->len - 1;
+			return v->len >= 2 ? 0 : -EINVAL;
+		}
 		/* The walker only reads; its API is not const. */
-		return json_obj_separate_parse_init(&it->json, (char *)obj->str, obj->len);
+		return json_obj_separate_parse_init(&it->json, (char *)v->str, v->len);
 	}
-	zcbor_new_decode_state(it->cbor, ARRAY_SIZE(it->cbor), (const uint8_t *)obj->str,
-			       obj->len, 1, NULL, 0);
+	zcbor_new_decode_state(it->cbor, ARRAY_SIZE(it->cbor), (const uint8_t *)v->str, v->len, 1,
+			       NULL, 0);
+	if (it->array) {
+		return zcbor_list_start_decode(it->cbor) ? 0 : -EINVAL;
+	}
 	return zcbor_map_start_decode(it->cbor) ? 0 : -EINVAL;
 }
 
 int pkz_iter_next(struct pkz_iter *it, const char **key, size_t *key_len, struct pkz_val *val)
 {
+	int ret;
+
 	memset(val, 0, sizeof(*val));
+
+	if (it->array) {
+		*key = NULL;
+		*key_len = it->index;
+		if (it->fmt == PKZ_FMT_JSON) {
+			ret = json_item(it, val);
+		} else if (zcbor_array_at_end(it->cbor)) {
+			ret = 0;
+		} else {
+			ret = cbor_value(it->cbor, val) < 0 ? -EINVAL : 1;
+		}
+		it->index += ret > 0;
+		return ret;
+	}
 
 	if (it->fmt == PKZ_FMT_JSON) {
 		struct json_obj_key_value kv = {0};
-		int ret = json_obj_next_key_value(&it->json, &kv);
 
+		ret = json_obj_next_key_value(&it->json, &kv);
 		/*
 		 * Zephyr's walker refuses a member whose value is null, but only
 		 * after reading the key and the null, so the walk can go on from
@@ -409,6 +520,25 @@ static size_t str_chars(const struct pkz_val *v)
 	return n;
 }
 
+static bool array_ok(const struct pkz_schema_prop *p, const struct pkz_val *arr)
+{
+	struct pkz_iter it;
+	struct pkz_val item;
+	const char *k;
+	size_t n;
+	int ret;
+
+	if (pkz_iter_init(&it, arr) < 0) {
+		return false;
+	}
+	while ((ret = pkz_iter_next(&it, &k, &n, &item)) > 0) {
+		if (p->items != NULL && !pkz_schema_prop_ok(p->items, &item)) {
+			return false;
+		}
+	}
+	return ret == 0 && it.index >= p->min_items && (p->max_items == 0 || it.index <= p->max_items);
+}
+
 bool pkz_schema_prop_ok(const struct pkz_schema_prop *p, const struct pkz_val *v)
 {
 	double x;
@@ -447,9 +577,20 @@ bool pkz_schema_prop_ok(const struct pkz_schema_prop *p, const struct pkz_val *v
 			}
 		}
 		return false;
-	case PKZ_T_OBJECT:
+	case PKZ_T_OBJECT: {
+		const char *bad;
+		size_t bad_len;
+
+		return v->type == PKZ_T_OBJECT &&
+		       (p->object == NULL || pkz_schema_check(p->object, v, &bad, &bad_len) == 0);
+	}
 	case PKZ_T_ARRAY:
-		return v->type == p->type;
+		return v->type == PKZ_T_ARRAY && array_ok(p, v);
+	case PKZ_T_NULL:
+		return v->type == PKZ_T_NULL;
+	case PKZ_T_NONE:
+		/* No type the device models: the network checked it. */
+		return true;
 	default:
 		return false;
 	}

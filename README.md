@@ -3,13 +3,20 @@
 A Zephyr module that makes an application a Parkeze Net IP device, over the
 MQTT 5 binding of device protocol v0.
 
+It is an abstraction layer: it connects the device to the network and knows
+nothing about what the device is. What every field, event, command and setting
+means, and how it is shown, is the device type's package (`device.json`,
+`commands.json`), which reaches Parkeze Net from the device's repository. The
+firmware is built from the same files: the generator keeps only the tables the
+device runs by and the package hash it reports as `state.package`.
+
 - **Enrollment**: a P-256 key generated in PSA and kept in secure storage, a
   CSR, one HTTPS call with a code from the console. The certificate, the
   broker's CA chain and the assertion key go into the settings subsystem.
 - **The session**: MQTT 5 over TLS with the device certificate, the EUI as
   client id, the will, keepalive, and backoff across `conn_mgr` interface
   events.
-- **Readings**: `pkz_report()` with deadband and heartbeat from the manifest,
+- **Readings**: `pkz_report()` with deadband and heartbeat from `device.json`,
   batched into `up` messages in CBOR.
 - **Store and forward**: every `up` and `event` goes through an FCB partition
   the application names, so nothing is lost while the network is away. `seq`
@@ -17,7 +24,7 @@ MQTT 5 binding of device protocol v0.
 - **Events**: `pkz_event()`, and `PKZ_ZBUS_EVENT_LISTENER()` for an application
   already on zbus.
 - **State and settings**: retained, republished on change. Settings live in the
-  settings subsystem and are checked against the manifest's schema.
+  settings subsystem and are checked against the package's schema.
 - **Commands**: `PKZ_COMMAND_DEFINE()`. The SDK refuses `remote: false` commands
   and everything while the remote switch is off, before the handler runs, and
   drops requests that expired. Built in: `settings.set`, `ota.offer`,
@@ -27,7 +34,7 @@ MQTT 5 binding of device protocol v0.
   confirmation to the application. MCUboot rolls back an image that is not
   confirmed.
 - **The web UI**: `pkz_http_authorize()` takes `X-Parkeze-Assertion` (ES256,
-  this device's EUI, unexpired) or the local password.
+  this device's EUI, unexpired) or the local password, and says which.
 - **Shell**: `pkz status`, `pkz enroll <code>`, `pkz send <field> <value>`.
 
 ## Using it
@@ -40,6 +47,7 @@ pkz_manifest(DEVICE package/device.json COMMANDS package/commands.json)
 ```
 
 ```dts
+/* The store: the partition labelled pkz_store_partition, or a chosen one. */
 / { chosen { parkeze,store-partition = &pkz_store_partition; }; };
 ```
 
@@ -73,8 +81,10 @@ int main(void)
 }
 ```
 
-The manifest generator needs `cbor2` (`pip install -r scripts/requirements.txt`).
-`west pkz manifest` runs it by hand.
+`west pkz manifest` runs the generator by hand. Params checks cover the part of
+JSON Schema the device models (types, string enums, bounds, `maxLength`,
+`required`, nested objects, arrays' `items`, `minItems` and `maxItems`); the
+network checks the whole schema before it sends a command.
 
 ## Samples
 

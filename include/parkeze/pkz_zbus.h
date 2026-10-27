@@ -21,6 +21,7 @@ extern "C" {
 /** An event to raise, filled by the application's map function. */
 struct pkz_zbus_event {
 	const char *name;
+	enum pkz_sev sev;
 	struct pkz_kv data[CONFIG_PKZ_EVENT_DATA_MAX];
 	size_t n;
 };

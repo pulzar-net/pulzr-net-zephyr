@@ -154,3 +154,86 @@ ZTEST(sdk, test_settings_apply_is_all_or_nothing)
 	zassert_equal(pkz_get_str(&values, "mode", s, sizeof(s)), 6);
 	zassert_str_equal(s, "cycled");
 }
+
+static void check_array(enum pkz_fmt fmt, const void *buf, size_t len)
+{
+	struct pkz_val doc, arr, v;
+	struct pkz_iter it;
+	const char *k;
+	size_t i;
+	char s[8];
+
+	zassert_ok(pkz_val_doc(&doc, fmt, buf, len));
+	zassert_ok(pkz_obj_get(&doc, "a", &arr));
+	zassert_equal(arr.type, PKZ_T_ARRAY);
+	zassert_ok(pkz_iter_init(&it, &arr));
+
+	zassert_equal(pkz_iter_next(&it, &k, &i, &v), 1);
+	zassert_is_null(k);
+	zassert_equal(i, 0);
+	zassert_equal(v.type, PKZ_T_INT);
+	zassert_equal(v.i, 1);
+	zassert_equal(pkz_iter_next(&it, &k, &i, &v), 1);
+	zassert_equal(pkz_val_str(&v, s, sizeof(s)), 3);
+	zassert_str_equal(s, "x,]");
+	zassert_equal(pkz_iter_next(&it, &k, &i, &v), 1);
+	zassert_equal(v.type, PKZ_T_OBJECT);
+	zassert_ok(pkz_obj_get(&v, "b", &v));
+	zassert_equal(v.type, PKZ_T_ARRAY);
+	zassert_equal(pkz_iter_next(&it, &k, &i, &v), 1);
+	zassert_equal(v.type, PKZ_T_BOOL);
+	zassert_equal(pkz_iter_next(&it, &k, &i, &v), 1);
+	zassert_equal(v.type, PKZ_T_NULL);
+	zassert_equal(pkz_iter_next(&it, &k, &i, &v), 1);
+	zassert_equal(v.num, -3.5);
+	zassert_equal(i, 5);
+	zassert_equal(pkz_iter_next(&it, &k, &i, &v), 0, "the end");
+
+	zassert_ok(pkz_obj_get(&doc, "e", &arr));
+	zassert_ok(pkz_iter_init(&it, &arr));
+	zassert_equal(pkz_iter_next(&it, &k, &i, &v), 0, "empty");
+}
+
+ZTEST(sdk, test_arrays)
+{
+	static const char json[] =
+		"{\"a\": [ 1, \"x,]\", {\"b\": [2, [3]]}, true , null, -3.5 ], \"e\": [ ]}";
+	/* The same in CBOR. */
+	static const uint8_t cbor[] = {
+		0xa2, 0x61, 'a', 0x86, 0x01, 0x63, 'x', ',', ']',
+		0xa1, 0x61, 'b', 0x82, 0x02, 0x81, 0x03,
+		0xf5, 0xf6, 0xf9, 0xc3, 0x00,
+		0x61, 'e', 0x80,
+	};
+
+	check_array(PKZ_FMT_JSON, json, strlen(json));
+	check_array(PKZ_FMT_CBOR, cbor, sizeof(cbor));
+}
+
+static int check_list(const char *json)
+{
+	struct pkz_val doc;
+	const char *bad;
+	size_t n;
+
+	zassert_ok(pkz_val_doc(&doc, PKZ_FMT_JSON, json, strlen(json)));
+	return pkz_schema_check(&pkz_schema_cmd_test_list, &doc, &bad, &n);
+}
+
+ZTEST(sdk, test_array_and_object_params)
+{
+	zassert_ok(check_list("{\"stages\": [{\"t\": 35}, {\"t\": 45, \"h\": 2}]}"));
+	zassert_ok(check_list("{\"tags\": [\"a\", \"b\", \"a\"]}"));
+	zassert_ok(check_list("{\"rule\": {\"on\": true, \"x1\": 3}}"),
+		   "patternProperties is the network's to check");
+	zassert_ok(check_list("{}"), "minProperties is the network's to check");
+
+	zassert_equal(check_list("{\"stages\": []}"), -EINVAL, "minItems");
+	zassert_equal(check_list("{\"stages\": [{\"t\":1},{\"t\":2},{\"t\":3},{\"t\":4}]}"), -EINVAL,
+		      "maxItems");
+	zassert_equal(check_list("{\"stages\": [{\"t\": -1}]}"), -EINVAL, "an item's minimum");
+	zassert_equal(check_list("{\"stages\": [{\"h\": 1}]}"), -EINVAL, "an item's required");
+	zassert_equal(check_list("{\"stages\": {\"t\": 1}}"), -EINVAL, "not an array");
+	zassert_equal(check_list("{\"tags\": [\"c\"]}"), -EINVAL, "an item's enum");
+	zassert_equal(check_list("{\"rule\": {\"on\": 1}}"), -EINVAL, "a nested member's type");
+}

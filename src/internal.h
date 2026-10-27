@@ -72,7 +72,8 @@ bool pkz_w_ts(struct pkz_writer *w, const char *key, int64_t ts_ms);
 /* Events (event.c). */
 
 struct pkz_event_rec {
-	const struct pkz_event_def *def;
+	char name[CONFIG_PKZ_EVENT_NAME_MAX + 1];
+	enum pkz_sev sev;
 	int64_t ts_ms;
 	uint8_t n;
 	struct pkz_kv data[CONFIG_PKZ_EVENT_DATA_MAX];
@@ -221,6 +222,7 @@ enum pkz_flag {
 	PKZ_F_EVENTS,
 	PKZ_F_RECONNECT,
 	PKZ_F_ENROLLED,
+	PKZ_F_SHUTDOWN,
 };
 
 void pkz_signal(enum pkz_flag flag);
@@ -229,6 +231,8 @@ int64_t pkz_now_ms(void);
 bool pkz_time_ok(void);
 void pkz_state_encode(struct pkz_writer *w);
 void pkz_note_error(int err);
+/* Say offline and close the session before a reboot; from any thread. */
+void pkz_shutdown(void);
 
 /* The MQTT session (session.c). */
 

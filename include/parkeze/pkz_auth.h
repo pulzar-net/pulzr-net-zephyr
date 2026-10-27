@@ -27,7 +27,10 @@
 extern "C" {
 #endif
 
-/** The claims of a verified assertion. */
+/**
+ * The claims of a verified assertion. Its role is viewer, operator, owner, or
+ * admin (an org admin, PKZ_ROLE_ADMIN, above owner).
+ */
 struct pkz_assertion {
 	enum pkz_role role;
 	char sub[64];
@@ -72,10 +75,17 @@ struct http_request_ctx;
  * gives its role; otherwise Basic authorization with the local password
  * gives PKZ_ROLE_OWNER. Captures both headers itself.
  *
+ * @p local says which it was: true for the local password, false for an
+ * assertion, which always means a person reaching the device through Parkeze
+ * Net. A UI refuses remote: false actions (a safety reset, say) unless local.
+ *
+ * A WebSocket upgrade carries one assertion, minted for the handshake: verify
+ * it at the upgrade and keep the socket open past the assertion's exp.
+ *
  * @retval 0 allowed as @p role
  * @retval -EACCES neither (answer 401 with WWW-Authenticate: Basic)
  */
-int pkz_http_authorize(const struct http_request_ctx *req, enum pkz_role *role);
+int pkz_http_authorize(const struct http_request_ctx *req, enum pkz_role *role, bool *local);
 #endif
 
 #ifdef __cplusplus

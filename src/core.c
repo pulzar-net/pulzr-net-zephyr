@@ -60,6 +60,7 @@ static struct {
 };
 
 static struct pkz_field_state field_state[CONFIG_PKZ_FIELDS_MAX];
+static K_SEM_DEFINE(shutdown_done, 0, 1);
 static struct net_mgmt_event_callback l4_cb;
 
 K_THREAD_STACK_DEFINE(pkz_stack, CONFIG_PKZ_THREAD_STACK_SIZE);
@@ -288,6 +289,42 @@ static void sntp_tick(int64_t now)
 	pkz_signal(PKZ_F_EVENTS);
 }
 
+static int publish_state(void)
+{
+	struct pkz_writer w;
+
+	pkz_writer_init(&w, pkz_msg_buf, sizeof(pkz_msg_buf));
+	pkz_state_encode(&w);
+	if (!pkz_writer_ok(&w)) {
+		return -ENOMEM;
+	}
+	return pkz_publish("state", pkz_msg_buf, pkz_writer_len(&w), true);
+}
+
+/* The last state (an install under way, say), then offline, then close. */
+static void close_for_reboot(void)
+{
+	if (pkz_session_up()) {
+		(void)publish_state();
+		pkz_session_close();
+	}
+	pkz.next_try = INT64_MAX;
+}
+
+void pkz_shutdown(void)
+{
+	if (!pkz.started) {
+		return;
+	}
+	if (k_current_get() == &pkz_thread_data) {
+		close_for_reboot();
+		return;
+	}
+	k_sem_reset(&shutdown_done);
+	pkz_signal(PKZ_F_SHUTDOWN);
+	(void)k_sem_take(&shutdown_done, K_SECONDS(5));
+}
+
 static void schedule_retry(int64_t now, int err)
 {
 	uint32_t jitter;
@@ -326,6 +363,11 @@ static void pkz_main(void *a, void *b, void *c)
 		if (flags & BIT(PKZ_F_ENROLLED)) {
 			pkz.next_try = now;
 		}
+		if (flags & BIT(PKZ_F_SHUTDOWN)) {
+			/* No reconnecting while the caller reboots. */
+			close_for_reboot();
+			k_sem_give(&shutdown_done);
+		}
 
 		sntp_tick(now);
 		pkz_events_drain();
@@ -346,15 +388,8 @@ static void pkz_main(void *a, void *b, void *c)
 			if (flags & BIT(PKZ_F_STATE)) {
 				pkz.state_due = 0;
 			}
-			if (now >= pkz.state_due) {
-				struct pkz_writer w;
-
-				pkz_writer_init(&w, pkz_msg_buf, sizeof(pkz_msg_buf));
-				pkz_state_encode(&w);
-				if (pkz_writer_ok(&w) &&
-				    pkz_publish("state", pkz_msg_buf, pkz_writer_len(&w), true) >= 0) {
-					pkz.state_due = now + STATE_EVERY_MS;
-				}
+			if (now >= pkz.state_due && publish_state() >= 0) {
+				pkz.state_due = now + STATE_EVERY_MS;
 			}
 			if (flags & BIT(PKZ_F_SETTINGS)) {
 				struct pkz_writer w;
@@ -450,8 +485,8 @@ int pkz_init(const struct pkz_config *cfg)
 	(void)conn_mgr_all_if_connect(true);
 	conn_mgr_mon_resend_status();
 
-	LOG_INF("Parkeze Net SDK: %s, manifest %s",
-		pkz_creds.enrolled ? pkz_creds.eui : "not enrolled", pkz_manifest.hash);
+	LOG_INF("Parkeze Net SDK: %s, package %s",
+		pkz_creds.enrolled ? pkz_creds.eui : "not enrolled", pkz_manifest.package);
 	return 0;
 }
 
@@ -493,7 +528,7 @@ void pkz_state_encode(struct pkz_writer *w)
 	pkz_w_int(w, "proto", PKZ_PROTO);
 	pkz_w_bool(w, "online", true);
 	pkz_w_str(w, "fw", pkz.cfg.fw_version != NULL ? pkz.cfg.fw_version : "");
-	pkz_w_str(w, "manifest", pkz_manifest.hash);
+	pkz_w_str(w, "package", pkz_manifest.package);
 	pkz_w_int(w, "uptime", k_uptime_get() / 1000);
 	kind != NULL ? pkz_w_str(w, "iface", kind) : pkz_w_null(w, "iface");
 	ip[0] != '\0' ? pkz_w_str(w, "ip", ip) : pkz_w_null(w, "ip");

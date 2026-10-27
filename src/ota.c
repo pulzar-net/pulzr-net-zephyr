@@ -148,17 +148,20 @@ void pkz_ota_on_connect(void)
 
 void pkz_ota_reboot(void)
 {
-	if (ota.kept.phase != PKZ_OTA_STAGED) {
+	static atomic_t rebooting;
+
+	if (ota.kept.phase != PKZ_OTA_STAGED || !atomic_cas(&rebooting, 0, 1)) {
 		LOG_WRN("nothing staged");
 		return;
 	}
 	if (boot_request_upgrade(BOOT_UPGRADE_TEST) < 0) {
 		set_phase(PKZ_OTA_FAILED, "could not mark the image for test");
+		atomic_clear(&rebooting);
 		return;
 	}
 	set_phase(PKZ_OTA_INSTALLING, NULL);
-	/* Give the state a moment to reach the broker. */
-	k_sleep(K_SECONDS(2));
+	/* The SDK thread says offline and closes the session; then reboot. */
+	pkz_shutdown();
 	sys_reboot(SYS_REBOOT_WARM);
 }
 

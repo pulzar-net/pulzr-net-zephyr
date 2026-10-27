@@ -1,2 +1,0 @@
-# The manifest generator encodes the published manifest with it.
-cbor2>=5.6

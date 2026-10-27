@@ -3,6 +3,15 @@
     "params": { "type": "object", "required": ["x"], "additionalProperties": false,
                 "properties": { "x": { "type": "integer", "minimum": 0, "maximum": 10 },
                                 "s": { "enum": ["a", "b"] } } } },
+  { "name": "test.list", "role": "operator",
+    "params": { "type": "object", "minProperties": 1,
+                "properties": {
+                  "stages": { "type": "array", "minItems": 1, "maxItems": 3,
+                              "items": { "type": "object", "required": ["t"],
+                                         "properties": { "t": { "type": "number", "minimum": 0 } } } },
+                  "tags": { "type": "array", "items": { "enum": ["a", "b"] } },
+                  "rule": { "type": "object", "properties": { "on": { "type": "boolean" } },
+                            "patternProperties": { "^x": {} } } } } },
   { "name": "test.local", "role": "owner", "remote": false },
   { "name": "test.unimplemented", "role": "owner" },
   { "name": "shell.exec", "role": "owner", "remote": false }

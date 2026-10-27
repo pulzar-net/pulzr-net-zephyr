@@ -170,8 +170,8 @@ ZTEST(sdk, test_event_encodes_like_cbor2)
 	size_t len;
 
 	k_msgq_purge(&pkz_events);
-	zassert_equal(pkz_event("no.such", data, 2), -ENOENT);
-	zassert_ok(pkz_event("ev.one", data, ARRAY_SIZE(data)));
+	zassert_equal(pkz_event("", PKZ_SEV_INFO, data, 2), -EINVAL);
+	zassert_ok(pkz_event("ev.one", PKZ_SEV_CRITICAL, data, ARRAY_SIZE(data)));
 	zassert_ok(k_msgq_get(&pkz_events, &ev, K_NO_WAIT));
 	ev.ts_ms = 1793051880000LL;
 	zassert_ok(pkz_event_encode(&ev, 4183, buf, sizeof(buf), &len));

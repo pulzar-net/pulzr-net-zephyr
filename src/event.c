@@ -29,15 +29,17 @@ static const char *const sev_names[] = {
 	[PKZ_SEV_CRITICAL] = "critical",
 };
 
-int pkz_event(const char *name, const struct pkz_kv *data, size_t n)
+int pkz_event(const char *name, enum pkz_sev sev, const struct pkz_kv *data, size_t n)
 {
 	struct pkz_event_rec ev = {0};
 	size_t used = 0;
 
-	ev.def = pkz_manifest_event(&pkz_manifest, name);
-	if (ev.def == NULL) {
-		return -ENOENT;
+	if (name == NULL || name[0] == '\0' || strlen(name) >= sizeof(ev.name) ||
+	    sev > PKZ_SEV_CRITICAL) {
+		return -EINVAL;
 	}
+	strcpy(ev.name, name);
+	ev.sev = sev;
 	if (n > ARRAY_SIZE(ev.data)) {
 		return -ENOMEM;
 	}
@@ -76,8 +78,8 @@ int pkz_event_encode(const struct pkz_event_rec *ev, uint32_t seq, uint8_t *buf,
 	pkz_w_map_open(&w, NULL);
 	pkz_w_int(&w, "seq", seq);
 	pkz_w_ts(&w, "ts", ev->ts_ms);
-	pkz_w_str(&w, "name", ev->def->name);
-	pkz_w_str(&w, "sev", sev_names[ev->def->sev]);
+	pkz_w_str(&w, "name", ev->name);
+	pkz_w_str(&w, "sev", sev_names[ev->sev]);
 	pkz_w_map_open(&w, "data");
 	for (size_t i = 0; i < ev->n; i++) {
 		const struct pkz_kv *kv = &ev->data[i];
@@ -128,7 +130,7 @@ void pkz_events_drain(void)
 			ev.ts_ms = pkz_now_ms() - (k_uptime_get() + ev.ts_ms);
 		}
 		if (pkz_store_put(PKZ_REC_EVENT, enc_event, &ev) < 0) {
-			LOG_ERR("event %s not stored", ev.def->name);
+			LOG_ERR("event %s not stored", ev.name);
 		}
 	}
 }
@@ -139,7 +141,7 @@ void pkz_zbus_forward(const struct zbus_channel *chan, pkz_zbus_map_t map)
 	struct pkz_zbus_event ev = {0};
 
 	if (map(chan, zbus_chan_const_msg(chan), &ev)) {
-		int ret = pkz_event(ev.name, ev.data, ev.n);
+		int ret = pkz_event(ev.name, ev.sev, ev.data, ev.n);
 
 		if (ret < 0) {
 			LOG_WRN("zbus event %s: %d", ev.name, ret);
@@ -156,16 +158,6 @@ int pkz_manifest_field(const struct pkz_manifest *m, const char *id)
 		}
 	}
 	return -ENOENT;
-}
-
-const struct pkz_event_def *pkz_manifest_event(const struct pkz_manifest *m, const char *name)
-{
-	for (size_t i = 0; i < m->n_events; i++) {
-		if (strcmp(m->events[i].name, name) == 0) {
-			return &m->events[i];
-		}
-	}
-	return NULL;
 }
 
 const struct pkz_command_def *pkz_manifest_command(const struct pkz_manifest *m,

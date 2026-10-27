@@ -8,9 +8,12 @@
  * @brief The tables `west pkz manifest` generates from a package's device.json
  *        and commands.json.
  *
- * The application links exactly one generated manifest, which defines
- * @ref pkz_manifest. The SDK reads field, event, command and settings rules
- * from it and publishes its encoded bytes as the retained manifest.
+ * Only what the device needs to run: the fields it reports with their
+ * deadbands and heartbeats, each command's params check and remote flag, the
+ * settings check, and the package hash the device reports as state.package.
+ * What the data means and how it is shown is the package's, on the network;
+ * none of it is compiled in. The application links exactly one generated
+ * table set, which defines @ref pkz_manifest.
  */
 
 #ifndef PARKEZE_PKZ_MANIFEST_H_
@@ -48,13 +51,7 @@ enum pkz_sev {
 	PKZ_SEV_CRITICAL,
 };
 
-/** One event from device.json's events. */
-struct pkz_event_def {
-	const char *name;
-	enum pkz_sev sev;
-};
-
-/** Who sent a command, in increasing power. */
+/** Who is asking, in increasing power: a command's `by.role`, an assertion's role. */
 enum pkz_role {
 	PKZ_ROLE_NONE,
 	PKZ_ROLE_VIEWER,
@@ -75,14 +72,19 @@ enum pkz_type {
 	PKZ_T_ARRAY,
 };
 
+struct pkz_schema;
+
 /**
- * One property of an object schema: the part of JSON Schema the generator
- * accepts (type, enum of strings, minimum, maximum, maxLength, default,
- * required). It refuses a schema that needs more, so nothing is silently
- * unchecked.
+ * The check for one value: the part of JSON Schema the generator models
+ * (type, a string enum, minimum, maximum, maxLength, default, required, nested
+ * objects' properties, and arrays' items, minItems and maxItems). Keywords it
+ * does not model are left to the network, which checks params against the
+ * whole schema before it sends a command.
  */
 struct pkz_schema_prop {
+	/** The member's name; NULL for an array's items. */
 	const char *name;
+	/** PKZ_T_NONE takes any value. */
 	enum pkz_type type;
 	bool required;
 	bool has_min;
@@ -95,13 +97,20 @@ struct pkz_schema_prop {
 	uint8_t n_enums;
 	/** For strings: the longest allowed, 0 for no limit. */
 	uint16_t max_len;
+	/** For arrays: how many items, max_items 0 for no limit. */
+	uint16_t min_items;
+	uint16_t max_items;
+	/** For arrays: each item's check, or NULL for any. */
+	const struct pkz_schema_prop *items;
+	/** For objects: their members' check, or NULL for any. */
+	const struct pkz_schema *object;
 	/** The default for a number, integer or boolean (non-zero is true). */
 	double dflt;
 	/** The default for a string. */
 	const char *dflt_str;
 };
 
-/** An object schema: command params, or the settings. */
+/** An object schema: command params, the settings, or a nested object. */
 struct pkz_schema {
 	const struct pkz_schema_prop *props;
 	size_t n_props;
@@ -112,29 +121,20 @@ struct pkz_schema {
 /** One command from commands.json. */
 struct pkz_command_def {
 	const char *name;
-	enum pkz_role role;
 	/** false: only the device itself may do it, the SDK refuses it remotely. */
 	bool remote;
-	uint16_t expiry_s;
 	const struct pkz_schema *params;
 };
 
-/** A package's manifest. */
+/** What the device runs by, from its package. */
 struct pkz_manifest {
 	const struct pkz_field *fields;
 	size_t n_fields;
-	const struct pkz_event_def *events;
-	size_t n_events;
 	const struct pkz_command_def *commands;
 	size_t n_commands;
 	const struct pkz_schema *settings;
-	/** `{ "device": ..., "commands": [...] }` as the CBOR the device publishes. */
-	const uint8_t *doc;
-	size_t doc_len;
-	/** "sha256:<hex>" over doc, which state.manifest names. */
-	const char *hash;
-	/** device.json's ui.port, 0 without a web UI. */
-	uint16_t ui_port;
+	/** "sha256:<hex>" over device.json, a zero byte, then commands.json: state.package. */
+	const char *package;
 };
 
 /** Defined by the application's generated manifest. */
@@ -142,9 +142,6 @@ extern const struct pkz_manifest pkz_manifest;
 
 /** Look up a field's index; negative if the manifest has no such field. */
 int pkz_manifest_field(const struct pkz_manifest *m, const char *id);
-
-/** Look up an event; NULL if the manifest has no such event. */
-const struct pkz_event_def *pkz_manifest_event(const struct pkz_manifest *m, const char *name);
 
 /** Look up a command; NULL if the manifest has no such command. */
 const struct pkz_command_def *pkz_manifest_command(const struct pkz_manifest *m,

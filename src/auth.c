@@ -261,7 +261,7 @@ static const char *header(const struct http_request_ctx *req, const char *name)
 	return NULL;
 }
 
-int pkz_http_authorize(const struct http_request_ctx *req, enum pkz_role *role)
+int pkz_http_authorize(const struct http_request_ctx *req, enum pkz_role *role, bool *local)
 {
 	const char *v = header(req, "X-Parkeze-Assertion");
 	struct pkz_assertion a;
@@ -271,6 +271,7 @@ int pkz_http_authorize(const struct http_request_ctx *req, enum pkz_role *role)
 	if (v != NULL) {
 		if (pkz_assertion_verify(v, strlen(v), &a) == 0) {
 			*role = a.role;
+			*local = false;
 			return 0;
 		}
 		/* A bad assertion is not a reason to try the password. */
@@ -290,6 +291,7 @@ int pkz_http_authorize(const struct http_request_ctx *req, enum pkz_role *role)
 		return -EACCES;
 	}
 	*role = PKZ_ROLE_OWNER;
+	*local = true;
 	return 0;
 }
 #endif /* CONFIG_PKZ_HTTP_AUTH */

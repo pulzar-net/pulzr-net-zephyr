@@ -56,6 +56,7 @@ static bool alarm_event(const struct zbus_channel *chan, const void *msg,
 
 	ARG_UNUSED(chan);
 	ev->name = "alarm.raised";
+	ev->sev = PKZ_SEV_CRITICAL;
 	ev->data[0] = (struct pkz_kv)PKZ_KV_STR("alarm", a->name);
 	ev->data[1] = (struct pkz_kv)PKZ_KV_INT("bit", a->bit);
 	ev->n = 2;
@@ -145,7 +146,10 @@ static const struct pkz_config cfg = {
 	.settings_changed = settings_changed,
 };
 
-/* The web UI: GET /api/status for any role, POST /api/estop-reset for an owner. */
+/*
+ * The web UI: GET /api/status for any role; POST /api/estop-reset for an owner
+ * at the device itself (the local password), as safety.reset is remote: false.
+ */
 static uint16_t ui_port = 8080;
 
 HTTP_SERVICE_DEFINE(ui_service, NULL, &ui_port, CONFIG_HTTP_SERVER_MAX_CLIENTS, 4, NULL, NULL,
@@ -156,18 +160,19 @@ static const struct http_header www_auth[] = {
 };
 
 static bool authorize(const struct http_request_ctx *req, struct http_response_ctx *rsp,
-		      enum pkz_role need)
+		      enum pkz_role need, bool need_local)
 {
 	enum pkz_role role;
+	bool local;
 
-	if (pkz_http_authorize(req, &role) < 0) {
+	if (pkz_http_authorize(req, &role, &local) < 0) {
 		rsp->status = HTTP_401_UNAUTHORIZED;
 		rsp->headers = www_auth;
 		rsp->header_count = ARRAY_SIZE(www_auth);
 		rsp->final_chunk = true;
 		return false;
 	}
-	if (role < need) {
+	if (role < need || (need_local && !local)) {
 		rsp->status = HTTP_403_FORBIDDEN;
 		rsp->final_chunk = true;
 		return false;
@@ -184,7 +189,7 @@ static int status_handler(struct http_client_ctx *client, enum http_transaction_
 	ARG_UNUSED(client);
 	ARG_UNUSED(user_data);
 	if (status != HTTP_SERVER_REQUEST_DATA_FINAL ||
-	    !authorize(req, rsp, PKZ_ROLE_VIEWER)) {
+	    !authorize(req, rsp, PKZ_ROLE_VIEWER, false)) {
 		return 0;
 	}
 	snprintf(body, sizeof(body),
@@ -215,7 +220,7 @@ static int estop_reset_handler(struct http_client_ctx *client,
 	ARG_UNUSED(client);
 	ARG_UNUSED(user_data);
 	if (status != HTTP_SERVER_REQUEST_DATA_FINAL ||
-	    !authorize(req, rsp, PKZ_ROLE_OWNER)) {
+	    !authorize(req, rsp, PKZ_ROLE_OWNER, true)) {
 		return 0;
 	}
 	plant.estop = false;

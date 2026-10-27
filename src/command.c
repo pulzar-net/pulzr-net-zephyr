@@ -21,13 +21,13 @@ LOG_MODULE_DECLARE(pkz, CONFIG_PKZ_LOG_LEVEL);
  * than its certificate's last month would otherwise lose the network.
  */
 static const struct pkz_command_def builtin_defs[] = {
-	{ .name = "settings.set", .role = PKZ_ROLE_OPERATOR, .remote = true, .expiry_s = 30 },
-	{ .name = "ota.offer", .role = PKZ_ROLE_OWNER, .remote = true, .expiry_s = 30 },
-	{ .name = "cert.renew", .role = PKZ_ROLE_OWNER, .remote = true, .expiry_s = 30 },
-	{ .name = "cert.install", .role = PKZ_ROLE_OWNER, .remote = true, .expiry_s = 30 },
-	{ .name = "shell.exec", .role = PKZ_ROLE_ADMIN, .remote = true, .expiry_s = 30 },
-	{ .name = "tunnel.open", .role = PKZ_ROLE_OWNER, .remote = true, .expiry_s = 30 },
-	{ .name = "tunnel.close", .role = PKZ_ROLE_OWNER, .remote = true, .expiry_s = 30 },
+	{ .name = "settings.set", .remote = true },
+	{ .name = "ota.offer", .remote = true },
+	{ .name = "cert.renew", .remote = true },
+	{ .name = "cert.install", .remote = true },
+	{ .name = "shell.exec", .remote = true },
+	{ .name = "tunnel.open", .remote = true },
+	{ .name = "tunnel.close", .remote = true },
 };
 
 static bool switch_exempt(const char *name)

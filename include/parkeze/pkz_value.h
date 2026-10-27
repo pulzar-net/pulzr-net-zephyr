@@ -50,11 +50,17 @@ struct pkz_val {
 	size_t len;
 };
 
-/** Walks an object's members. */
+/** Walks an object's members or an array's items. */
 struct pkz_iter {
 	enum pkz_fmt fmt;
+	bool array;
+	size_t index;
 	union {
 		struct json_obj json;
+		struct {
+			const char *pos;
+			const char *end;
+		} jarr;
 		zcbor_state_t cbor[3];
 	};
 };
@@ -62,12 +68,13 @@ struct pkz_iter {
 /** Wrap a whole document. Returns -EINVAL if it is not an object. */
 int pkz_val_doc(struct pkz_val *out, enum pkz_fmt fmt, const void *buf, size_t len);
 
-/** Start walking an object. */
-int pkz_iter_init(struct pkz_iter *it, const struct pkz_val *obj);
+/** Start walking an object or an array. */
+int pkz_iter_init(struct pkz_iter *it, const struct pkz_val *v);
 
 /**
- * The next member. Returns 1 with a member, 0 at the end, negative on
- * malformed input. The key is not NUL-terminated.
+ * The next member or item. Returns 1 with one, 0 at the end, negative on
+ * malformed input. An object member's key is not NUL-terminated; an array
+ * item's key is NULL and @p key_len is its index.
  */
 int pkz_iter_next(struct pkz_iter *it, const char **key, size_t *key_len, struct pkz_val *val);
 

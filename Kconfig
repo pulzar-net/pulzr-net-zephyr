@@ -215,6 +215,10 @@ config PKZ_EVENT_QUEUE
 	int "Events waiting to be stored"
 	default 8
 
+config PKZ_EVENT_NAME_MAX
+	int "Longest event name"
+	default 31
+
 config PKZ_EVENT_DATA_MAX
 	int "Members of an event's data"
 	default 6

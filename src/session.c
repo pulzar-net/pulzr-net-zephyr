@@ -23,6 +23,17 @@
 
 LOG_MODULE_DECLARE(pkz, CONFIG_PKZ_LOG_LEVEL);
 
+/*
+ * mbedTLS's own default heap is 512 bytes, and a module cannot change that
+ * default (mbedTLS's Kconfig is read first), so a heap too small for the
+ * session would only fail at run time. Measured in QEMU: a session holds
+ * 9.4 KB between handshakes, the HTTPS roots parse to 7.2 KB, and a handshake
+ * to an RSA-4096/2048 chain beside a session needs about 33 KB.
+ */
+#if defined(CONFIG_MBEDTLS_HEAP_SIZE) && CONFIG_MBEDTLS_HEAP_SIZE < 32768
+#error "CONFIG_MBEDTLS_HEAP_SIZE: the session needs 32768, 65536 with HTTPS downloads beside it"
+#endif
+
 #define CONNACK_WAIT_MS 15000
 #define CORR_MAX 64
 #define TOPIC_MAX 64

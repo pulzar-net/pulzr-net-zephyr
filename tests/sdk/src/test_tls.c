@@ -11,6 +11,7 @@
 
 #include <string.h>
 
+#include <mbedtls/x509_crt.h>
 #include <zephyr/net/socket.h>
 #include <zephyr/net/tls_credentials.h>
 #include <zephyr/ztest.h>
@@ -129,4 +130,25 @@ ZTEST(sdk, test_tls_session)
 	zassert_ok(server_ret, "server: %d", server_ret);
 	zsock_close(listen_fd);
 	zassert_ok(pkz_creds_forget());
+}
+
+/* Every root the SDK ships for HTTPS parses: RSA ones need RSA key pairs. */
+ZTEST(sdk, test_https_roots_parse)
+{
+	static char roots[8192];
+	size_t len = sizeof(roots);
+	mbedtls_x509_crt crt;
+	sec_tag_t tag;
+	int n = 0;
+
+	zassert_ok(pkz_creds_https_tag(&tag));
+	zassert_ok(tls_credential_get(tag, TLS_CREDENTIAL_CA_CERTIFICATE, roots, &len));
+	mbedtls_x509_crt_init(&crt);
+	zassert_ok(mbedtls_x509_crt_parse(&crt, (const unsigned char *)roots, len),
+		   "a root did not parse");
+	for (const mbedtls_x509_crt *c = &crt; c != NULL && c->raw.len > 0; c = c->next) {
+		n++;
+	}
+	mbedtls_x509_crt_free(&crt);
+	zassert_equal(n, 4);
 }

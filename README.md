@@ -81,6 +81,12 @@ int main(void)
 }
 ```
 
+Give mbedTLS a heap of 65536 bytes (`CONFIG_MBEDTLS_ENABLE_HEAP`,
+`CONFIG_MBEDTLS_HEAP_SIZE`) with 4096-byte records each way
+(`CONFIG_MBEDTLS_SSL_IN_CONTENT_LEN`, `_OUT_CONTENT_LEN`): the session and a
+firmware download over HTTPS beside it. 32768 is the least that builds; it
+covers the session alone.
+
 On the settings file backend (LittleFS), compacting the settings file holds
 two files open, and enrollment writes enough to compact. Zephyr sizes LittleFS's
 file-cache heap as `CONFIG_FS_LITTLEFS_NUM_FILES` caches of

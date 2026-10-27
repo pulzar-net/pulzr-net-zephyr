@@ -59,6 +59,12 @@ menuconfig PARKEZE_NET
 	imply PSA_WANT_ECC_SECP_R1_384
 	imply PSA_WANT_KEY_TYPE_RSA_PUBLIC_KEY
 	imply PSA_WANT_ALG_RSA_PKCS1V15_SIGN
+	# The X.509 parser knows RSA signatures only with RSA key pairs
+	# (PSA_WANT_KEY_TYPE_RSA_KEY_PAIR_BASIC), which import turns on: without
+	# it the RSA roots (ISRG Root X1, GTS Root R1) fail to parse.
+	imply PSA_WANT_KEY_TYPE_RSA_KEY_PAIR_IMPORT
+	# Firmware hosts (object storage, CDNs) often present RSA leaf keys.
+	imply MBEDTLS_KEY_EXCHANGE_ECDHE_RSA_ENABLED
 	help
 	  Needs FLASH_MAP (the store) and SETTINGS (credentials, seq and
 	  settings) enabled too. Depending on them, or on NET_SOCKETS, would

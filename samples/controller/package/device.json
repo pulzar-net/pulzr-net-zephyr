@@ -24,6 +24,5 @@
       "strategy.blower": { "enum": ["continuous", "cycled"], "default": "continuous" }
     }
   },
-  "ui": { "port": 8080, "path": "/", "ws": false },
-  "firmware": { "format": "mcuboot" }
+  "ui": { "port": 8080, "path": "/", "ws": false }
 }

@@ -29,10 +29,14 @@ LOG_MODULE_DECLARE(pkz, CONFIG_PKZ_LOG_LEVEL);
 #error "Parkeze Net needs CONFIG_FLASH_MAP and CONFIG_SETTINGS"
 #endif
 
-BUILD_ASSERT(DT_HAS_CHOSEN(parkeze_store_partition),
-	     "Name the store's flash partition: chosen { parkeze,store-partition = &...; }");
-
+/* The partition labelled pkz_store_partition, unless a chosen node names another. */
+#if DT_HAS_CHOSEN(parkeze_store_partition)
 #define STORE_NODE DT_CHOSEN(parkeze_store_partition)
+#elif DT_NODE_EXISTS(DT_NODELABEL(pkz_store_partition))
+#define STORE_NODE DT_NODELABEL(pkz_store_partition)
+#else
+#error "Give the store a flash partition labelled pkz_store_partition"
+#endif
 #define STORE_ID                                                                           \
 	COND_CODE_1(DT_NODE_HAS_COMPAT(STORE_NODE, zephyr_mapped_partition),               \
 		    (DT_MAPPED_PARTITION_ID(STORE_NODE)), (DT_FIXED_PARTITION_ID(STORE_NODE)))

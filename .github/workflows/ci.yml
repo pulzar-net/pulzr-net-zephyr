@@ -45,7 +45,9 @@ jobs:
         run: |
           pip install west
           west init -l parkeze-net-zephyr
-          west update --narrow -o=--depth=1 zephyr mbedtls tf-psa-crypto zcbor mcuboot
+          # zephyr first: west cannot name the projects it imports before it has it.
+          west update --narrow -o=--depth=1 zephyr
+          west update --narrow -o=--depth=1 mbedtls tf-psa-crypto zcbor mcuboot
           pip install -r zephyr/scripts/requirements-base.txt \
                       -r zephyr/scripts/requirements-build-test.txt
 

@@ -12,6 +12,7 @@ target_sources(app PRIVATE
   src/test_command.c
   src/test_assertion.c
   src/test_store.c
+  src/test_creds.c
 )
 # The suites reach into the SDK's internals.
 target_include_directories(app PRIVATE ${ZEPHYR_PARKEZE_NET_ZEPHYR_MODULE_DIR}/src)

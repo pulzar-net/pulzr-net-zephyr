@@ -1,0 +1,2 @@
+/* native_sim/native/64 is the same simulated device. */
+#include "native_sim.overlay"

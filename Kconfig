@@ -167,10 +167,12 @@ config PKZ_SEC_TAG_BASE
 
 config PKZ_PSA_KEY_ID_BASE
 	hex "First PSA key id the SDK uses"
-	default 0x504b5a00
+	default 0x3f504b00
+	range 0x1 0x3ffffffe
 	help
 	  Two persistent key ids from here hold the device key and, during
-	  renewal, its successor.
+	  renewal, its successor. They must be in PSA's user range (up to
+	  0x3fffffff); PSA refuses others.
 
 endmenu
 

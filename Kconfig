@@ -302,6 +302,22 @@ config PKZ_HTTP_AUTH
 
 endif # PARKEZE_NET
 
+# The HTTP server drops a captured header whole when its value is longer than
+# HTTP_SERVER_MAX_HEADER_LEN - 1 (32 by default) or no longer fits the capture
+# buffer (128), and the request then arrives with neither credential. An
+# assertion is about 400 bytes; 512 is the largest the server allows, so the
+# assertion may grow to 511. The buffer holds both of the SDK's headers, names
+# and values, with room left for two of the application's own (a session
+# cookie, say). Each client costs these bytes again.
+config HTTP_SERVER_MAX_HEADER_LEN
+	default 512 if PKZ_HTTP_AUTH
+
+config HTTP_SERVER_CAPTURE_HEADER_BUFFER_SIZE
+	default 1024 if PKZ_HTTP_AUTH
+
+config HTTP_SERVER_CAPTURE_HEADER_COUNT
+	default 4 if PKZ_HTTP_AUTH
+
 # The protocol is MQTT 5 (its content type, response topic and correlation
 # data); a choice symbol cannot be selected, so the module sets the default.
 choice MQTT_VERSION_SUPPORT

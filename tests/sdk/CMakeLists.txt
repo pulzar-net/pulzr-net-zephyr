@@ -13,7 +13,9 @@ target_sources(app PRIVATE
   src/test_assertion.c
   src/test_store.c
   src/test_creds.c
+  src/test_http_auth.c
 )
 # The suites reach into the SDK's internals.
 target_include_directories(app PRIVATE ${ZEPHYR_PARKEZE_NET_ZEPHYR_MODULE_DIR}/src)
+zephyr_linker_sources(SECTIONS sections-rom.ld)
 pkz_manifest(DEVICE package/device.json COMMANDS package/commands.json)

@@ -63,7 +63,12 @@ def main():
         "JWT_BAD_ROLE": jwt(key, {**good, "role": "root"}),
         "JWT_OTHER_KEY": jwt(other, good),
         "JWT_HS256": jwt(key, good, alg="HS256"),
+        # sub and name as long as the SDK keeps (63 bytes): the header the
+        # HTTP server must capture whole.
+        "JWT_FULL": jwt(key, {**good, "sub": "u-" + "0123456789abcdef" * 3 + "0123456789abc",
+                              "name": "A. Technician of the Night Shift, Building 7, South Parking Lot"}),
     }
+    assert len(tokens["JWT_FULL"]) < 512, "longer than the HTTP server captures"
     # A signature with one byte changed.
     t = tokens["JWT_OPERATOR"]
     sig = bytearray(base64.urlsafe_b64decode(t.split(".")[2] + "=="))

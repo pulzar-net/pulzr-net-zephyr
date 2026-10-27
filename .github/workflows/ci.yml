@@ -43,7 +43,7 @@ jobs:
       # native_sim needs only these; the Opta's HAL and libc are left out.
       - name: West workspace
         run: |
-          pip install west
+          pip install west ninja
           west init -l parkeze-net-zephyr
           west config manifest.project-filter -- -cmsis_6,-hal_stm32,-picolibc
           west update --narrow -o=--depth=1
@@ -59,11 +59,3 @@ jobs:
           west twister -p native_sim/native/64 \
             -T parkeze-net-zephyr/tests -T parkeze-net-zephyr/samples \
             --inline-logs -v --outdir twister-out
-
-      - name: Twister report
-        if: failure()
-        uses: actions/upload-artifact@v4
-        with:
-          name: twister-out
-          path: twister-out/*.json
-          retention-days: 3

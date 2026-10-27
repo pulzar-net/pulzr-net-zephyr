@@ -1,0 +1,9 @@
+[
+  { "name": "test.echo", "role": "operator",
+    "params": { "type": "object", "required": ["x"], "additionalProperties": false,
+                "properties": { "x": { "type": "integer", "minimum": 0, "maximum": 10 },
+                                "s": { "enum": ["a", "b"] } } } },
+  { "name": "test.local", "role": "owner", "remote": false },
+  { "name": "test.unimplemented", "role": "owner" },
+  { "name": "shell.exec", "role": "owner", "remote": false }
+]

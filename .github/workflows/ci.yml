@@ -1,0 +1,65 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+# native_sim builds only on Linux. The self-hosted runner wipes its home after
+# every job, so each job sets Zephyr up again; the shallow checkouts are cached.
+jobs:
+  manifest-tool:
+    runs-on: ${{ vars.RUNNER || 'ubuntu-latest' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install -r scripts/requirements.txt pytest
+      - run: python -m pytest -q scripts/tests
+
+  native-sim:
+    runs-on: ${{ vars.RUNNER || 'ubuntu-latest' }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: parkeze-net-zephyr
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: parkeze-net-zephyr/scripts/requirements.txt
+
+      - name: Cache the Zephyr checkouts
+        uses: actions/cache@v4
+        with:
+          path: |
+            zephyr
+            modules
+            bootloader
+          key: zephyr-${{ hashFiles('parkeze-net-zephyr/west.yml') }}-native-sim
+
+      # native_sim needs only these; the Opta's HAL and libc are left out.
+      - name: West workspace
+        run: |
+          pip install west
+          west init -l parkeze-net-zephyr
+          west update --narrow -o=--depth=1 zephyr mbedtls tf-psa-crypto zcbor mcuboot
+          pip install -r zephyr/scripts/requirements-base.txt \
+                      -r zephyr/scripts/requirements-build-test.txt \
+                      -r parkeze-net-zephyr/scripts/requirements.txt
+
+      - name: Unit tests and samples on native_sim
+        run: |
+          west twister -p native_sim/native/64 \
+            -T parkeze-net-zephyr/tests -T parkeze-net-zephyr/samples \
+            --inline-logs -v --outdir twister-out
+
+      - name: Twister report
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: twister-out
+          path: twister-out/*.json
+          retention-days: 3

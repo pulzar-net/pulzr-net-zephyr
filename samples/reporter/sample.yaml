@@ -12,6 +12,7 @@ tests:
   sample.parkeze.reporter:
     platform_allow:
       - native_sim
+      - native_sim/native/64
       - arduino_opta/stm32h747xx/m7
     integration_platforms:
-      - native_sim
+      - native_sim/native/64

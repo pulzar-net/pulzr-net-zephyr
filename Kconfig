@@ -6,6 +6,9 @@ menuconfig PARKEZE_NET
 	depends on NETWORKING
 	select NET_SOCKETS
 	select ZCBOR
+	# Definite lengths: the same bytes any CBOR encoder would write, so
+	# documents compare byte for byte with the network's own.
+	select ZCBOR_CANONICAL
 	select JSON_LIBRARY
 	select JSON_LIBRARY_FP_SUPPORT
 	select FCB

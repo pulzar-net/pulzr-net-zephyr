@@ -10,7 +10,6 @@
 #include <strings.h>
 
 #include <mbedtls/constant_time.h>
-#include <zephyr/data/json.h>
 #include <zephyr/logging/log.h>
 #include <zephyr/settings/settings.h>
 #include <zephyr/sys/base64.h>
@@ -27,34 +26,6 @@ LOG_MODULE_DECLARE(pkz, CONFIG_PKZ_LOG_LEVEL);
 #define JWT_MAX 1024
 /* Clocks on either side may be a little apart. */
 #define SKEW_S 30
-
-struct jwt_header {
-	char alg[8];
-};
-
-static const struct json_obj_descr header_descr[] = {
-	JSON_OBJ_DESCR_PRIM(struct jwt_header, alg, JSON_TOK_STRING_BUF),
-};
-
-struct jwt_claims {
-	char iss[24];
-	char aud[24];
-	char sub[64];
-	char name[64];
-	char role[16];
-	double iat;
-	double exp;
-};
-
-static const struct json_obj_descr claims_descr[] = {
-	JSON_OBJ_DESCR_PRIM(struct jwt_claims, iss, JSON_TOK_STRING_BUF),
-	JSON_OBJ_DESCR_PRIM(struct jwt_claims, aud, JSON_TOK_STRING_BUF),
-	JSON_OBJ_DESCR_PRIM(struct jwt_claims, sub, JSON_TOK_STRING_BUF),
-	JSON_OBJ_DESCR_PRIM(struct jwt_claims, name, JSON_TOK_STRING_BUF),
-	JSON_OBJ_DESCR_PRIM(struct jwt_claims, role, JSON_TOK_STRING_BUF),
-	JSON_OBJ_DESCR_PRIM(struct jwt_claims, iat, JSON_TOK_DOUBLE_FP),
-	JSON_OBJ_DESCR_PRIM(struct jwt_claims, exp, JSON_TOK_DOUBLE_FP),
-};
 
 /* JWTs use the URL-safe alphabet without padding; Zephyr's decoder wants the standard one. */
 static int b64url_decode(const char *in, size_t len, uint8_t *out, size_t size, size_t *olen)
@@ -95,9 +66,10 @@ int pkz_assertion_verify_with(psa_key_id_t key, const char *aud, int64_t now,
 			      const char *token, size_t len, struct pkz_assertion *out)
 {
 	char json[512];
+	char s[24];
 	uint8_t sig[72];
-	struct jwt_header hdr = {0};
-	struct jwt_claims claims = {0};
+	struct pkz_val doc;
+	double exp, iat;
 	const char *dot1 = memchr(token, '.', len);
 	const char *dot2 = dot1 != NULL ? memchr(dot1 + 1, '.', token + len - dot1 - 1) : NULL;
 	size_t n;
@@ -118,39 +90,36 @@ int pkz_assertion_verify_with(psa_key_id_t key, const char *aud, int64_t now,
 	}
 
 	ret = b64url_decode(token, dot1 - token, (uint8_t *)json, sizeof(json) - 1, &n);
-	if (ret < 0) {
+	if (ret < 0 || pkz_val_doc(&doc, PKZ_FMT_JSON, json, n) < 0) {
 		return -EINVAL;
 	}
-	json[n] = '\0';
-	ret = json_obj_parse(json, n, header_descr, ARRAY_SIZE(header_descr), &hdr);
-	if (ret < 0 || strcmp(hdr.alg, "ES256") != 0) {
+	if (pkz_get_str(&doc, "alg", s, sizeof(s)) < 0 || strcmp(s, "ES256") != 0) {
 		return -EACCES;
 	}
 
 	ret = b64url_decode(dot1 + 1, dot2 - dot1 - 1, (uint8_t *)json, sizeof(json) - 1, &n);
-	if (ret < 0) {
+	if (ret < 0 || pkz_val_doc(&doc, PKZ_FMT_JSON, json, n) < 0) {
 		return -EINVAL;
 	}
-	json[n] = '\0';
-	ret = json_obj_parse(json, n, claims_descr, ARRAY_SIZE(claims_descr), &claims);
-	if (ret < 0) {
-		return -EINVAL;
-	}
-	if (strcmp(claims.iss, "parkeze-net") != 0 || strcmp(claims.aud, aud) != 0) {
+	if (pkz_get_str(&doc, "iss", s, sizeof(s)) < 0 || strcmp(s, "parkeze-net") != 0 ||
+	    pkz_get_str(&doc, "aud", s, sizeof(s)) < 0 || strcmp(s, aud) != 0) {
 		return -EACCES;
 	}
-	if (claims.exp == 0.0 || (double)now >= claims.exp + SKEW_S ||
-	    claims.iat > (double)now + SKEW_S) {
+	if (pkz_get_num(&doc, "exp", &exp) < 0 || (double)now >= exp + SKEW_S ||
+	    (pkz_get_num(&doc, "iat", &iat) == 0 && iat > (double)now + SKEW_S)) {
 		return -ETIMEDOUT;
 	}
-
-	out->role = role_of(claims.role);
+	if (pkz_get_str(&doc, "role", s, sizeof(s)) < 0) {
+		return -EACCES;
+	}
+	out->role = role_of(s);
 	if (out->role == PKZ_ROLE_NONE) {
 		return -EACCES;
 	}
-	strcpy(out->sub, claims.sub);
-	strcpy(out->name, claims.name);
-	out->exp = (int64_t)claims.exp;
+	out->sub[0] = out->name[0] = '\0';
+	(void)pkz_get_str(&doc, "sub", out->sub, sizeof(out->sub));
+	(void)pkz_get_str(&doc, "name", out->name, sizeof(out->name));
+	out->exp = (int64_t)exp;
 	return 0;
 }
 

@@ -1,0 +1,22 @@
+/* The simulated flash: half for the settings, half (16 sectors) for the store. */
+/delete-node/ &storage_partition;
+
+&flash_sim0 {
+	partitions {
+		storage_partition: partition@0 {
+			label = "storage_partition";
+			reg = <0x00000000 0x4000>;
+		};
+
+		pkz_store_partition: partition@4000 {
+			label = "pkz-store";
+			reg = <0x00004000 0x4000>;
+		};
+	};
+};
+
+/ {
+	chosen {
+		parkeze,store-partition = &pkz_store_partition;
+	};
+};

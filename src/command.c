@@ -63,12 +63,15 @@ const struct pkz_command *pkz_cmd_impl(const char *name)
 enum pkz_reason pkz_cmd_gate(const struct pkz_command_def *def, const struct pkz_command *impl,
 			     bool remote_on)
 {
-	/* A command the manifest does not list, or nothing implements, does not exist. */
-	if (def == NULL || impl == NULL) {
+	if (def == NULL) {
 		return PKZ_UNKNOWN;
 	}
+	/* Before the handler check: a device may do a remote: false command only in its own UI. */
 	if (!def->remote) {
 		return PKZ_REMOTE_FALSE;
+	}
+	if (impl == NULL) {
+		return PKZ_UNKNOWN;
 	}
 	if (!remote_on && !switch_exempt(def->name)) {
 		return PKZ_LOCAL_ONLY;

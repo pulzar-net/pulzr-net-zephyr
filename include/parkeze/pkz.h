@@ -139,7 +139,7 @@ int pkz_event(const char *name, const struct pkz_kv *data, size_t n);
 void pkz_set_remote(bool remote);
 bool pkz_remote(void);
 
-/** Settings, in the settings subsystem under "pkz/cfg/<key>". */
+/** Settings, in the settings subsystem under "pkz/cfg/k/<key>". */
 int pkz_setting_num(const char *key, double *out);
 int pkz_setting_bool(const char *key, bool *out);
 int pkz_setting_str(const char *key, char *buf, size_t size);

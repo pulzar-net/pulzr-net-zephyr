@@ -44,34 +44,6 @@ static const struct json_obj_descr req_descr[] = {
 	JSON_OBJ_DESCR_PRIM(struct enroll_req, eui, JSON_TOK_STRING),
 };
 
-struct enroll_broker {
-	char host[64];
-	int32_t port;
-};
-
-struct enroll_rsp {
-	char eui[17];
-	char certificate[2048];
-	char caChain[4096];
-	struct enroll_broker broker;
-	char assertionKey[256];
-	char error[96];
-};
-
-static const struct json_obj_descr broker_descr[] = {
-	JSON_OBJ_DESCR_PRIM(struct enroll_broker, host, JSON_TOK_STRING_BUF),
-	JSON_OBJ_DESCR_PRIM(struct enroll_broker, port, JSON_TOK_NUMBER),
-};
-
-static const struct json_obj_descr rsp_descr[] = {
-	JSON_OBJ_DESCR_PRIM(struct enroll_rsp, eui, JSON_TOK_STRING_BUF),
-	JSON_OBJ_DESCR_PRIM(struct enroll_rsp, certificate, JSON_TOK_STRING_BUF),
-	JSON_OBJ_DESCR_PRIM(struct enroll_rsp, caChain, JSON_TOK_STRING_BUF),
-	JSON_OBJ_DESCR_OBJECT(struct enroll_rsp, broker, broker_descr),
-	JSON_OBJ_DESCR_PRIM(struct enroll_rsp, assertionKey, JSON_TOK_STRING_BUF),
-	JSON_OBJ_DESCR_PRIM(struct enroll_rsp, error, JSON_TOK_STRING_BUF),
-};
-
 /* The first interface with a MAC-48, as the network matches it against a gateway's LAN. */
 static bool find_mac(uint8_t mac[6])
 {
@@ -125,7 +97,13 @@ int pkz_enroll(const char *code)
 	static char csr[1024];
 	static char req_json[2048];
 	static char rsp_json[8192];
-	static struct enroll_rsp rsp;
+	/* The answer, unescaped: PEM arrives with its newlines as \n. */
+	static char cert[2048];
+	static char ca[4096];
+	static char akey[256];
+	char host[64];
+	struct pkz_val doc, broker;
+	double port;
 	struct enroll_req req = {0};
 	struct body body = {.buf = rsp_json, .size = sizeof(rsp_json)};
 	char mac_str[18];
@@ -186,8 +164,11 @@ int pkz_enroll(const char *code)
 		goto out;
 	}
 
-	memset(&rsp, 0, sizeof(rsp));
-	(void)json_obj_parse(rsp_json, body.len, rsp_descr, ARRAY_SIZE(rsp_descr), &rsp);
+	if (pkz_val_doc(&doc, PKZ_FMT_JSON, rsp_json, body.len) < 0) {
+		LOG_ERR("enrollment answer: HTTP %d, not JSON", h.status);
+		ret = -EBADMSG;
+		goto out;
+	}
 	switch (h.status) {
 	case 200:
 		break;
@@ -208,21 +189,28 @@ int pkz_enroll(const char *code)
 		break;
 	}
 	if (ret < 0) {
-		LOG_ERR("enrollment refused: %d %s", h.status, rsp.error);
+		char why[96] = "";
+
+		(void)pkz_get_str(&doc, "error", why, sizeof(why));
+		LOG_ERR("enrollment refused: %d %s", h.status, why);
 		goto out;
 	}
-	if (rsp.eui[0] == '\0' || rsp.certificate[0] == '\0' || rsp.caChain[0] == '\0' ||
-	    rsp.broker.host[0] == '\0' || rsp.broker.port <= 0) {
+	akey[0] = '\0';
+	(void)pkz_get_str(&doc, "assertionKey", akey, sizeof(akey));
+	if (pkz_get_str(&doc, "eui", eui, sizeof(eui)) < 0 ||
+	    pkz_get_str(&doc, "certificate", cert, sizeof(cert)) < 0 ||
+	    pkz_get_str(&doc, "caChain", ca, sizeof(ca)) < 0 ||
+	    pkz_obj_get(&doc, "broker", &broker) < 0 ||
+	    pkz_get_str(&broker, "host", host, sizeof(host)) < 0 ||
+	    pkz_get_num(&broker, "port", &port) < 0 || port <= 0 || port > UINT16_MAX) {
 		LOG_ERR("enrollment answer incomplete");
 		ret = -EBADMSG;
 		goto out;
 	}
 
-	ret = pkz_creds_save_enrollment(rsp.eui, rsp.certificate, rsp.caChain, rsp.broker.host,
-					rsp.broker.port, rsp.assertionKey);
+	ret = pkz_creds_save_enrollment(eui, cert, ca, host, (uint16_t)port, akey);
 	if (ret == 0) {
-		LOG_INF("enrolled as %s, broker %s:%d", rsp.eui, rsp.broker.host,
-			rsp.broker.port);
+		LOG_INF("enrolled as %s, broker %s:%u", eui, host, (uint16_t)port);
 		pkz_signal(PKZ_F_ENROLLED);
 	}
 out:

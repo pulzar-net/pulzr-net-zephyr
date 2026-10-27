@@ -1,0 +1,21 @@
+{
+  "schema": 0,
+  "vendor": "parkeze-tests",
+  "model": "sdk",
+  "transport": "ip",
+  "fields": [
+    { "id": "a.num", "type": "number", "deadband": 0.5, "heartbeat": 60 },
+    { "id": "b.bool", "type": "bool" },
+    { "id": "c.int", "type": "int", "heartbeat": 120 }
+  ],
+  "events": [ { "name": "ev.one", "severity": "critical" } ],
+  "settings": {
+    "type": "object",
+    "properties": {
+      "band.t": { "type": "number", "minimum": 0.5, "maximum": 8, "default": 2 },
+      "count": { "type": "integer", "minimum": 0 },
+      "mode": { "enum": ["continuous", "cycled"], "default": "continuous" },
+      "on": { "type": "boolean" }
+    }
+  }
+}

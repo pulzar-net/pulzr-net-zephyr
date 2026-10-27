@@ -1,0 +1,22 @@
+# A workspace of its own:  west init -l parkeze-net-zephyr && west update
+# An application adds this module to its own west.yml instead.
+manifest:
+  self:
+    path: parkeze-net-zephyr
+  remotes:
+    - name: zephyrproject-rtos
+      url-base: https://github.com/zephyrproject-rtos
+  projects:
+    - name: zephyr
+      remote: zephyrproject-rtos
+      # The revision ardumidor pins (main, 2026-09, v4.4.0+). Move them together.
+      revision: 161f758ba363ec90cd9b727a5d82e6c86efa85ad
+      import:
+        name-allowlist:
+          - cmsis_6
+          - hal_stm32
+          - mbedtls
+          - mcuboot
+          - picolibc
+          - tf-psa-crypto
+          - zcbor

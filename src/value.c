@@ -187,9 +187,17 @@ int pkz_iter_next(struct pkz_iter *it, const char **key, size_t *key_len, struct
 	memset(val, 0, sizeof(*val));
 
 	if (it->fmt == PKZ_FMT_JSON) {
-		struct json_obj_key_value kv;
+		struct json_obj_key_value kv = {0};
 		int ret = json_obj_next_key_value(&it->json, &kv);
 
+		/*
+		 * Zephyr's walker refuses a member whose value is null, but only
+		 * after reading the key and the null, so the walk can go on from
+		 * there. The protocol has nulls (enrollment's "wireguard": null).
+		 */
+		if (ret == -EINVAL && kv.key != NULL && kv.value.type == JSON_TOK_NULL) {
+			ret = 0;
+		}
 		if (ret < 0) {
 			return ret;
 		}
@@ -505,8 +513,11 @@ const struct pkz_schema_prop *pkz_schema_prop(const struct pkz_schema *s, const 
 	return NULL;
 }
 
-/* Writer. Containers are indefinite-length unless CONFIG_ZCBOR_CANONICAL. */
-#define CONTAINER_MAX 64
+/*
+ * Writer. With CONFIG_ZCBOR_CANONICAL a container's header is written for
+ * CONTAINER_MAX members and shrunk to the real count when it closes.
+ */
+#define CONTAINER_MAX 1000
 
 void pkz_writer_init(struct pkz_writer *w, uint8_t *buf, size_t size)
 {

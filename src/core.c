@@ -129,6 +129,7 @@ SETTINGS_STATIC_HANDLER_DEFINE(pkz_root, "pkz", NULL, root_set, NULL, NULL);
 static void l4_handler(struct net_mgmt_event_callback *cb, uint64_t event, struct net_if *iface)
 {
 	pkz.net_up = event == NET_EVENT_L4_CONNECTED;
+	LOG_INF("network %s", pkz.net_up ? "up" : "down");
 	pkz_signal(PKZ_F_NET_CHANGED);
 }
 
@@ -487,6 +488,10 @@ int pkz_init(const struct pkz_config *cfg)
 
 	LOG_INF("Parkeze Net SDK: %s, package %s",
 		pkz_creds.enrolled ? pkz_creds.eui : "not enrolled", pkz_manifest.package);
+	if (!pkz.net_up) {
+		/* Nothing goes out until then, so say what the SDK is waiting for. */
+		LOG_INF("waiting for the network: an interface with an address");
+	}
 	return 0;
 }
 

@@ -291,9 +291,17 @@ int pkz_session_open(void)
 	int ret;
 
 	snprintf(topic_prefix, sizeof(topic_prefix), "parkeze/device/%s/", pkz_creds.eui);
+	LOG_INF("connecting to %s:%u",
+		CONFIG_PKZ_BROKER_ADDR_OVERRIDE[0] != '\0' ? CONFIG_PKZ_BROKER_ADDR_OVERRIDE
+							    : pkz_creds.host,
+		pkz_creds.port);
 	ret = resolve();
-	ret = ret ?: pkz_creds_tls(&tls_tag);
 	if (ret < 0) {
+		return ret;
+	}
+	ret = pkz_creds_tls(&tls_tag);
+	if (ret < 0) {
+		LOG_ERR("TLS credentials: %d", ret);
 		return ret;
 	}
 
@@ -337,10 +345,18 @@ int pkz_session_open(void)
 	connack_result = -EINPROGRESS;
 	cmd_in.pending = false;
 
+	/* The TCP connection and the TLS handshake. */
 	ret = mqtt_connect(&client);
-	if (ret == 0) {
+	if (ret < 0) {
+		LOG_ERR("connect: %d", ret);
+	} else {
 		ret = wait_connack();
 		if (ret < 0) {
+			if (ret == -ECONNREFUSED) {
+				LOG_ERR("broker refused the session: reason %d", connack_result);
+			} else {
+				LOG_ERR("CONNACK: %d", ret);
+			}
 			mqtt_abort(&client);
 		}
 	}

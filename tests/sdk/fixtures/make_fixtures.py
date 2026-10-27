@@ -2,7 +2,7 @@
 # Copyright (c) 2026 Parkeze, Inc.
 # SPDX-License-Identifier: Apache-2.0
 
-"""Write src/fixtures.h: test JWTs and the CBOR other encoders produce.
+"""Write src/fixtures.h: test JWTs, the CBOR other encoders produce, and a PKI.
 
 The expected CBOR comes from cbor2, not from the SDK, so the tests compare the
 SDK's bytes with an independent encoder's. The assertion key is a test key
@@ -11,13 +11,17 @@ Run it again only to change the fixtures.
 """
 
 import base64
+import datetime
+import ipaddress
 import json
 from pathlib import Path
 
 import cbor2
+from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.hazmat.primitives.asymmetric.utils import decode_dss_signature
+from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
 
 HERE = Path(__file__).parent
 KEY = HERE / "assertion-test-key.pem"
@@ -40,6 +44,63 @@ def jwt(key, claims, alg="ES256"):
 def c_bytes(name, b):
     rows = [", ".join(f"0x{x:02x}" for x in b[i:i + 12]) for i in range(0, len(b), 12)]
     return f"static const uint8_t {name}[] = {{\n\t" + ",\n\t".join(rows) + ",\n};\n"
+
+
+def c_str(name, pem):
+    return f"static const char {name}[] =\n" + "\n".join(
+        f"\t\"{line}\\n\"" for line in pem.strip().splitlines()) + ";\n"
+
+
+def pem(obj):
+    if isinstance(obj, x509.Certificate):
+        return obj.public_bytes(serialization.Encoding.PEM).decode()
+    return obj.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
+                             serialization.NoEncryption()).decode()
+
+
+def cert(subject_key, cn, issuer_key, issuer, ca=False, sans=None, eku=None):
+    """A certificate in the profile of parkeze.net's stack/dev-pki/make.py."""
+    now = datetime.datetime(2026, 10, 1, tzinfo=datetime.timezone.utc)
+    name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, cn)])
+    b = (x509.CertificateBuilder().subject_name(name)
+         .issuer_name(issuer.subject if issuer is not None else name)
+         .public_key(subject_key.public_key()).serial_number(x509.random_serial_number())
+         .not_valid_before(now).not_valid_after(now + datetime.timedelta(days=3650))
+         .add_extension(x509.BasicConstraints(ca=ca, path_length=0 if ca else None), critical=True))
+    if ca:
+        b = b.add_extension(x509.KeyUsage(digital_signature=True, key_cert_sign=True, crl_sign=True,
+                                          content_commitment=False, key_encipherment=False,
+                                          data_encipherment=False, key_agreement=False,
+                                          encipher_only=False, decipher_only=False), critical=True)
+        b = b.add_extension(x509.SubjectKeyIdentifier.from_public_key(subject_key.public_key()),
+                            critical=False)
+    else:
+        b = b.add_extension(x509.AuthorityKeyIdentifier.from_issuer_public_key(
+            issuer_key.public_key()), critical=False)
+    if sans:
+        b = b.add_extension(x509.SubjectAlternativeName(sans), critical=False)
+    if eku:
+        b = b.add_extension(x509.ExtendedKeyUsage([eku]), critical=False)
+    return b.sign(issuer_key, hashes.SHA256())
+
+
+def pki():
+    """The broker's chain and a device's, as the local stack makes them: the
+    broker CA signs the broker, the device CA the devices. Fixed keys, so only
+    the signatures change when this runs again."""
+    device_ca_key, broker_ca_key, broker_key, device_key = (
+        ec.derive_private_key(n, ec.SECP256R1()) for n in (101, 102, 103, 104))
+    device_ca = cert(device_ca_key, "Parkeze Net local device CA", device_ca_key, None, ca=True)
+    broker_ca = cert(broker_ca_key, "Parkeze Net local broker CA", broker_ca_key, None, ca=True)
+    broker = cert(broker_key, "localhost", broker_ca_key, broker_ca,
+                  sans=[x509.DNSName("localhost"), x509.DNSName("mosquitto"),
+                        x509.IPAddress(ipaddress.ip_address("127.0.0.1"))],
+                  eku=ExtendedKeyUsageOID.SERVER_AUTH)
+    device = cert(device_key, EUI, device_ca_key, device_ca, eku=ExtendedKeyUsageOID.CLIENT_AUTH)
+    d = device_key.private_numbers().private_value.to_bytes(32, "big")
+    return [c_str("fix_device_ca", pem(device_ca)), c_str("fix_broker_ca", pem(broker_ca)),
+            c_str("fix_broker_cert", pem(broker)), c_str("fix_broker_key", pem(broker_key)),
+            c_str("fix_device_cert", pem(device)), c_bytes("fix_device_key", d)]
 
 
 def main():
@@ -93,6 +154,7 @@ def main():
     out.append("")
     out.append(c_bytes("fix_up", cbor2.dumps(up)))
     out.append(c_bytes("fix_event", cbor2.dumps(event)))
+    out.extend(pki())
     (HERE.parent / "src" / "fixtures.h").write_text("\n".join(out))
 
 

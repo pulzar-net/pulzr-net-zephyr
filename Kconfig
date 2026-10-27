@@ -45,8 +45,11 @@ menuconfig PARKEZE_NET
 	select PSA_WANT_KEY_TYPE_PASSWORD
 	select BASE64
 	# TLS 1.2 with ECDHE-ECDSA to the broker; the Parkeze host's public
-	# chains also use P-384 and RSA signatures.
+	# chains also use P-384 and RSA signatures. The key schedule is PSA's
+	# TLS 1.2 PRF, which TLS 1.2 itself does not turn on: without it the
+	# handshake stops at the master secret and closes without an alert.
 	imply MBEDTLS_SSL_PROTO_TLS1_2
+	imply PSA_WANT_ALG_TLS12_PRF
 	imply MBEDTLS_SSL_SERVER_NAME_INDICATION
 	imply MBEDTLS_KEY_EXCHANGE_ECDHE_ECDSA_ENABLED
 	imply PSA_WANT_ALG_ECDH
@@ -301,6 +304,15 @@ config PKZ_HTTP_AUTH
 	default y
 
 endif # PARKEZE_NET
+
+# The session's certificate, key and CA (3), a renewed certificate's while it
+# is on trial (3) and the HTTPS roots (1), with room for the application's own.
+config TLS_MAX_CREDENTIALS_NUMBER
+	default 10 if PARKEZE_NET
+
+# The session, and a firmware download over HTTPS while it is up.
+config NET_SOCKETS_TLS_MAX_CONTEXTS
+	default 2 if PARKEZE_NET
 
 # The HTTP server drops a captured header whole when its value is longer than
 # HTTP_SERVER_MAX_HEADER_LEN - 1 (32 by default) or no longer fits the capture

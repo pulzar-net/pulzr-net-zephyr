@@ -81,6 +81,14 @@ int main(void)
 }
 ```
 
+On the settings file backend (LittleFS), compacting the settings file holds
+two files open, and enrollment writes enough to compact. Zephyr sizes LittleFS's
+file-cache heap as `CONFIG_FS_LITTLEFS_NUM_FILES` caches of
+`CONFIG_FS_LITTLEFS_CACHE_SIZE` (64) bytes, so an fstab `cache-size` larger
+than that leaves fewer files than configured, and the compaction fails with
+`-ENOMEM`. Set `CONFIG_FS_LITTLEFS_CACHE_SIZE` to the fstab's cache size, or
+`CONFIG_FS_LITTLEFS_FC_HEAP_SIZE` explicitly.
+
 `west pkz manifest` runs the generator by hand. Params checks cover the part of
 JSON Schema the device models (types, string enums, bounds, `maxLength`,
 `required`, nested objects, arrays' `items`, `minItems` and `maxItems`); the

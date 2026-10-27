@@ -1,0 +1,23 @@
+{
+  "schema": 0,
+  "vendor": "parkeze-samples",
+  "model": "reporter",
+  "transport": "ip",
+  "fields": [
+    { "id": "env.t", "type": "number", "unit": "Cel", "quantity": "temperature", "label": "Temperature",
+      "deadband": 0.2, "heartbeat": 300, "staleAfter": 900 },
+    { "id": "env.rh", "type": "number", "unit": "%", "quantity": "relative_humidity", "label": "Humidity",
+      "deadband": 1.0, "heartbeat": 300, "staleAfter": 900 },
+    { "id": "door.open", "type": "bool", "label": "Door", "heartbeat": 900 },
+    { "id": "led.on", "type": "bool", "label": "LED", "heartbeat": 900 }
+  ],
+  "events": [
+    { "name": "door.held", "severity": "warning", "label": "Door held open" }
+  ],
+  "settings": {
+    "type": "object",
+    "properties": {
+      "sample.seconds": { "type": "integer", "minimum": 1, "maximum": 3600, "default": 5 }
+    }
+  }
+}

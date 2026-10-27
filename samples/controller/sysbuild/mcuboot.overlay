@@ -1,0 +1,8 @@
+/* MCUboot gets the application's flash layout. */
+#include "../boards/opta_flash_layout.dtsi"
+
+/ {
+	chosen {
+		zephyr,code-partition = &boot_partition;
+	};
+};

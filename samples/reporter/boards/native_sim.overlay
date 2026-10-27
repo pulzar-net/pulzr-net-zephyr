@@ -1,0 +1,18 @@
+/* The store takes the MCUboot scratch area, which this sample does not use. */
+/delete-node/ &scratch_partition;
+
+&flash0 {
+	partitions {
+		pkz_store_partition: partition@de000 {
+			compatible = "zephyr,mapped-partition";
+			label = "pkz-store";
+			reg = <0x000de000 0x0001e000>;
+		};
+	};
+};
+
+/ {
+	chosen {
+		parkeze,store-partition = &pkz_store_partition;
+	};
+};

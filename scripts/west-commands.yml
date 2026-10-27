@@ -1,0 +1,6 @@
+west-commands:
+  - file: scripts/west_commands/pkz.py
+    commands:
+      - name: pkz
+        class: Pkz
+        help: Parkeze Net tools (west pkz manifest)

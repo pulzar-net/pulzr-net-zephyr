@@ -1,0 +1,7 @@
+[
+  { "name": "mode.set", "title": "Mode", "role": "operator", "remote": true, "confirm": false,
+    "expirySeconds": 30,
+    "params": { "type": "object", "required": ["mode"],
+                "properties": { "mode": { "enum": ["off", "auto", "hold"] } } } },
+  { "name": "safety.reset", "title": "Acknowledge E-stop", "role": "owner", "remote": false }
+]

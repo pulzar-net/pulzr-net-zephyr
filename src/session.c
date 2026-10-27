@@ -1,0 +1,512 @@
+/*
+ * Copyright (c) 2026 Parkeze, Inc.
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+/*
+ * The MQTT 5 session (protocol section 3): TLS with the device certificate,
+ * the EUI as client id, the will, and the connect sequence. Only the SDK
+ * thread calls in here. The client's callback records what arrived; the work
+ * it implies (answering a command, publishing the next stored record) runs
+ * after mqtt_input() returns, outside the client's lock.
+ */
+
+#include <errno.h>
+#include <stdio.h>
+#include <string.h>
+
+#include <zephyr/logging/log.h>
+#include <zephyr/net/mqtt.h>
+#include <zephyr/net/socket.h>
+#include <zephyr/settings/settings.h>
+
+#include "internal.h"
+
+LOG_MODULE_DECLARE(pkz, CONFIG_PKZ_LOG_LEVEL);
+
+#define CONNACK_WAIT_MS 15000
+#define CORR_MAX 64
+#define TOPIC_MAX 64
+
+static struct mqtt_client client;
+static struct net_sockaddr_storage broker;
+static uint8_t rx_buf[CONFIG_PKZ_MQTT_RX_BUF_SIZE];
+static uint8_t tx_buf[CONFIG_PKZ_MQTT_TX_BUF_SIZE];
+static char topic_prefix[40];
+static char will_topic_str[TOPIC_MAX];
+static struct mqtt_topic will_topic;
+static uint8_t will_payload[16];
+static struct mqtt_utf8 will_message;
+static sec_tag_t tls_tag;
+
+static bool connected;
+static int connack_result = -EINPROGRESS;
+static uint16_t next_mid;
+static uint16_t store_mid;
+static uint16_t manifest_mid;
+static char manifest_sent[80];
+
+/* A command waiting to be run once mqtt_input() returns. */
+static struct {
+	bool pending;
+	int64_t arrived_ms;
+	bool has_expiry;
+	uint32_t expiry_s;
+	enum pkz_fmt fmt;
+	uint8_t corr[CORR_MAX];
+	size_t corr_len;
+	char res_topic[TOPIC_MAX];
+	uint8_t payload[CONFIG_PKZ_CMD_MAX_SIZE];
+	size_t len;
+} cmd_in;
+
+static int mh_set(const char *name, size_t len, settings_read_cb read_cb, void *cb_arg)
+{
+	ssize_t n;
+
+	if (len >= sizeof(manifest_sent)) {
+		return -ENOSPC;
+	}
+	n = read_cb(cb_arg, manifest_sent, len);
+	manifest_sent[MAX(n, 0)] = '\0';
+	return n < 0 ? n : 0;
+}
+
+SETTINGS_STATIC_HANDLER_DEFINE(pkz_mh, "pkz/mh", NULL, mh_set, NULL, NULL);
+
+static uint16_t mid(void)
+{
+	next_mid = next_mid == UINT16_MAX ? 1 : next_mid + 1;
+	return next_mid;
+}
+
+static void topic(char *buf, size_t size, const char *leaf)
+{
+	snprintf(buf, size, "%s%s", topic_prefix, leaf);
+}
+
+static int publish_to(const char *t, const uint8_t *buf, size_t len, bool retain,
+		      const uint8_t *corr, size_t corr_len)
+{
+	struct mqtt_publish_param p = {0};
+	int ret;
+
+	p.message.topic.topic.utf8 = (const uint8_t *)t;
+	p.message.topic.topic.size = strlen(t);
+	p.message.topic.qos = MQTT_QOS_1_AT_LEAST_ONCE;
+	p.message.payload.data = (uint8_t *)buf;
+	p.message.payload.len = len;
+	p.message_id = mid();
+	p.retain_flag = retain;
+	p.prop.content_type.utf8 = (const uint8_t *)PKZ_CT_CBOR;
+	p.prop.content_type.size = strlen(PKZ_CT_CBOR);
+	if (corr != NULL) {
+		p.prop.correlation_data.data = (uint8_t *)corr;
+		p.prop.correlation_data.len = corr_len;
+	}
+	ret = mqtt_publish(&client, &p);
+	return ret < 0 ? ret : p.message_id;
+}
+
+int pkz_publish(const char *leaf, const uint8_t *buf, size_t len, bool retain)
+{
+	char t[TOPIC_MAX];
+
+	if (!connected) {
+		return -ENOTCONN;
+	}
+	topic(t, sizeof(t), leaf);
+	return publish_to(t, buf, len, retain, NULL, 0);
+}
+
+static void take_command(const struct mqtt_publish_param *p)
+{
+	size_t len = p->message.payload.len;
+	char want[TOPIC_MAX];
+	int ret;
+
+	topic(want, sizeof(want), "cmd");
+	if (p->message.topic.topic.size != strlen(want) ||
+	    memcmp(p->message.topic.topic.utf8, want, strlen(want)) != 0 || cmd_in.pending ||
+	    len > sizeof(cmd_in.payload) || !p->prop.rx.has_correlation_data ||
+	    p->prop.correlation_data.len > sizeof(cmd_in.corr) ||
+	    !p->prop.rx.has_response_topic || p->prop.response_topic.size >= TOPIC_MAX) {
+		/* Not answerable: read it off the wire and let it go. */
+		uint8_t sink[64];
+
+		LOG_WRN("dropping a message on %.*s", p->message.topic.topic.size,
+			p->message.topic.topic.utf8);
+		while (len > 0) {
+			size_t n = MIN(len, sizeof(sink));
+
+			if (mqtt_readall_publish_payload(&client, sink, n) < 0) {
+				return;
+			}
+			len -= n;
+		}
+		return;
+	}
+
+	ret = mqtt_readall_publish_payload(&client, cmd_in.payload, len);
+	if (ret < 0) {
+		return;
+	}
+	cmd_in.len = len;
+	cmd_in.arrived_ms = k_uptime_get();
+	cmd_in.has_expiry = p->prop.rx.has_message_expiry_interval;
+	cmd_in.expiry_s = p->prop.message_expiry_interval;
+	cmd_in.corr_len = p->prop.correlation_data.len;
+	memcpy(cmd_in.corr, p->prop.correlation_data.data, cmd_in.corr_len);
+	memcpy(cmd_in.res_topic, p->prop.response_topic.utf8, p->prop.response_topic.size);
+	cmd_in.res_topic[p->prop.response_topic.size] = '\0';
+	if (p->prop.rx.has_content_type) {
+		cmd_in.fmt = p->prop.content_type.size == strlen(PKZ_CT_JSON) &&
+					     memcmp(p->prop.content_type.utf8, PKZ_CT_JSON,
+						    p->prop.content_type.size) == 0
+				     ? PKZ_FMT_JSON
+				     : PKZ_FMT_CBOR;
+	} else {
+		cmd_in.fmt = len > 0 && cmd_in.payload[0] == '{' ? PKZ_FMT_JSON : PKZ_FMT_CBOR;
+	}
+	cmd_in.pending = true;
+}
+
+static void on_event(struct mqtt_client *c, const struct mqtt_evt *evt)
+{
+	switch (evt->type) {
+	case MQTT_EVT_CONNACK:
+		connack_result = evt->result == 0 ? evt->param.connack.return_code : evt->result;
+		if (connack_result == 0) {
+			connected = true;
+		}
+		break;
+	case MQTT_EVT_DISCONNECT:
+		connected = false;
+		LOG_INF("session closed: %d", evt->result);
+		break;
+	case MQTT_EVT_PUBLISH: {
+		const struct mqtt_publish_param *p = &evt->param.publish;
+		struct mqtt_puback_param ack = {.message_id = p->message_id};
+
+		take_command(p);
+		if (p->message.topic.qos == MQTT_QOS_1_AT_LEAST_ONCE) {
+			(void)mqtt_publish_qos1_ack(c, &ack);
+		}
+		break;
+	}
+	case MQTT_EVT_PUBACK: {
+		uint16_t id = evt->param.puback.message_id;
+
+		if (evt->result != 0 || evt->param.puback.reason_code >= 0x80) {
+			LOG_WRN("publish %u refused: 0x%02x", id, evt->param.puback.reason_code);
+		}
+		if (id == store_mid && store_mid != 0) {
+			/* Refused or not, the network has had its say on this record. */
+			pkz_store_ack();
+			store_mid = 0;
+			pkz_signal(PKZ_F_STORE);
+		} else if (id == manifest_mid && manifest_mid != 0) {
+			manifest_mid = 0;
+			strcpy(manifest_sent, pkz_manifest.hash);
+			(void)settings_save_one("pkz/mh", manifest_sent, strlen(manifest_sent));
+		}
+		break;
+	}
+	case MQTT_EVT_SUBACK:
+		if (evt->result != 0) {
+			LOG_ERR("subscribe refused: %d", evt->result);
+		}
+		break;
+	default:
+		break;
+	}
+}
+
+static int resolve(void)
+{
+	struct zsock_addrinfo hints = {.ai_socktype = NET_SOCK_STREAM};
+	struct zsock_addrinfo *res;
+	const char *host = CONFIG_PKZ_BROKER_ADDR_OVERRIDE[0] != '\0'
+				   ? CONFIG_PKZ_BROKER_ADDR_OVERRIDE
+				   : pkz_creds.host;
+	char port[6];
+	int ret;
+
+	snprintf(port, sizeof(port), "%u", pkz_creds.port);
+	ret = zsock_getaddrinfo(host, port, &hints, &res);
+	if (ret != 0) {
+		LOG_ERR("resolve %s: %d", host, ret);
+		return -EHOSTUNREACH;
+	}
+	memcpy(&broker, res->ai_addr, MIN(res->ai_addrlen, sizeof(broker)));
+	zsock_freeaddrinfo(res);
+	return 0;
+}
+
+static int wait_connack(void)
+{
+	int64_t until = k_uptime_get() + CONNACK_WAIT_MS;
+
+	while (connack_result == -EINPROGRESS) {
+		struct zsock_pollfd fd = {.fd = client.transport.tls.sock, .events = ZSOCK_POLLIN};
+		int left = until - k_uptime_get();
+
+		if (left <= 0) {
+			return -ETIMEDOUT;
+		}
+		if (zsock_poll(&fd, 1, left) > 0) {
+			int ret = mqtt_input(&client);
+
+			if (ret < 0) {
+				return ret;
+			}
+		}
+	}
+	return connack_result == 0 ? 0 : -ECONNREFUSED;
+}
+
+/* manifest (if the broker lacks this one), settings, state, then the store. */
+static int connect_sequence(void)
+{
+	struct mqtt_topic sub_topic;
+	struct mqtt_subscription_list subs = {0};
+	struct pkz_writer w;
+	char cmd_topic[TOPIC_MAX];
+	int ret;
+
+	topic(cmd_topic, sizeof(cmd_topic), "cmd");
+	sub_topic.topic.utf8 = (const uint8_t *)cmd_topic;
+	sub_topic.topic.size = strlen(cmd_topic);
+	sub_topic.qos = MQTT_QOS_1_AT_LEAST_ONCE;
+	subs.list = &sub_topic;
+	subs.list_count = 1;
+	subs.message_id = mid();
+	ret = mqtt_subscribe(&client, &subs);
+	if (ret < 0) {
+		return ret;
+	}
+
+	if (strcmp(manifest_sent, pkz_manifest.hash) != 0) {
+		ret = pkz_publish("manifest", pkz_manifest.doc, pkz_manifest.doc_len, true);
+		if (ret < 0) {
+			return ret;
+		}
+		manifest_mid = ret;
+	}
+
+	pkz_writer_init(&w, pkz_msg_buf, sizeof(pkz_msg_buf));
+	ret = pkz_cfg_encode(&w);
+	ret = ret ?: pkz_publish("settings", pkz_msg_buf, pkz_writer_len(&w), true);
+	if (ret < 0) {
+		return ret;
+	}
+
+	pkz_writer_init(&w, pkz_msg_buf, sizeof(pkz_msg_buf));
+	pkz_state_encode(&w);
+	ret = pkz_publish("state", pkz_msg_buf, pkz_writer_len(&w), true);
+	if (ret < 0) {
+		return ret;
+	}
+
+	store_mid = 0;
+	pkz_store_rewind();
+	return 0;
+}
+
+int pkz_session_open(void)
+{
+	struct pkz_writer w;
+	bool trial = pkz_creds.trial;
+	int ret;
+
+	snprintf(topic_prefix, sizeof(topic_prefix), "parkeze/device/%s/", pkz_creds.eui);
+	ret = resolve();
+	ret = ret ?: pkz_creds_tls(&tls_tag);
+	if (ret < 0) {
+		return ret;
+	}
+
+	mqtt_client_init(&client);
+	client.broker = &broker;
+	client.evt_cb = on_event;
+	client.client_id.utf8 = (const uint8_t *)pkz_creds.eui;
+	client.client_id.size = strlen(pkz_creds.eui);
+	client.protocol_version = MQTT_VERSION_5_0;
+	client.clean_session = 0;
+	client.keepalive = CONFIG_PKZ_KEEPALIVE_SECONDS;
+	client.rx_buf = rx_buf;
+	client.rx_buf_size = sizeof(rx_buf);
+	client.tx_buf = tx_buf;
+	client.tx_buf_size = sizeof(tx_buf);
+
+	client.transport.type = MQTT_TRANSPORT_SECURE;
+	client.transport.tls.config.peer_verify = ZSOCK_TLS_PEER_VERIFY_REQUIRED;
+	client.transport.tls.config.sec_tag_list = &tls_tag;
+	client.transport.tls.config.sec_tag_count = 1;
+	client.transport.tls.config.hostname = pkz_creds.host;
+
+	/* The will: retained {"online": false}, in CBOR like everything else. */
+	topic(will_topic_str, sizeof(will_topic_str), "state");
+	will_topic.topic.utf8 = (const uint8_t *)will_topic_str;
+	will_topic.topic.size = strlen(will_topic_str);
+	will_topic.qos = MQTT_QOS_1_AT_LEAST_ONCE;
+	pkz_writer_init(&w, will_payload, sizeof(will_payload));
+	pkz_w_map_open(&w, NULL);
+	pkz_w_bool(&w, "online", false);
+	pkz_w_map_close(&w);
+	will_message.utf8 = will_payload;
+	will_message.size = pkz_writer_len(&w);
+	client.will_topic = &will_topic;
+	client.will_message = &will_message;
+	client.will_retain = 1;
+	client.will_prop.content_type.utf8 = (const uint8_t *)PKZ_CT_CBOR;
+	client.will_prop.content_type.size = strlen(PKZ_CT_CBOR);
+
+	connected = false;
+	connack_result = -EINPROGRESS;
+	cmd_in.pending = false;
+
+	ret = mqtt_connect(&client);
+	if (ret == 0) {
+		ret = wait_connack();
+		if (ret < 0) {
+			mqtt_abort(&client);
+		}
+	}
+	if (ret < 0) {
+		connected = false;
+		if (trial) {
+			/* The renewed certificate did not work: back to the one that did. */
+			LOG_WRN("renewed certificate refused (%d), keeping the old one", ret);
+			pkz_creds_drop_trial();
+		}
+		return ret;
+	}
+	if (trial) {
+		(void)pkz_creds_commit_trial();
+	}
+
+	LOG_INF("session up: %s", pkz_creds.eui);
+	ret = connect_sequence();
+	if (ret < 0) {
+		pkz_session_close();
+		return ret;
+	}
+	pkz_ota_on_connect();
+	return 0;
+}
+
+void pkz_session_close(void)
+{
+	/* With the will, so the network sees the device go offline. */
+	struct mqtt_disconnect_param d = {.reason_code = MQTT_DISCONNECT_WITH_WILL_MSG};
+
+	if (connected) {
+		(void)mqtt_disconnect(&client, &d);
+	} else {
+		(void)mqtt_abort(&client);
+	}
+	connected = false;
+	store_mid = 0;
+	manifest_mid = 0;
+	pkz_store_rewind();
+}
+
+bool pkz_session_up(void)
+{
+	return connected;
+}
+
+int pkz_session_fd(void)
+{
+	return client.transport.tls.sock;
+}
+
+int pkz_session_input(void)
+{
+	int ret = mqtt_input(&client);
+
+	if (ret < 0) {
+		return ret;
+	}
+	return connected ? 0 : -ENOTCONN;
+}
+
+int pkz_session_live(void)
+{
+	int ret;
+
+	/* Two pings unanswered: the link is gone even if TCP has not noticed. */
+	if (client.unacked_ping > 1) {
+		return -ETIMEDOUT;
+	}
+	ret = mqtt_live(&client);
+	return ret == -EAGAIN ? 0 : ret;
+}
+
+int pkz_session_keepalive_ms(void)
+{
+	return mqtt_keepalive_time_left(&client);
+}
+
+static void run_command(void)
+{
+	struct pkz_writer w;
+	struct pkz_cmd cmd;
+	struct pkz_val doc;
+	char want[TOPIC_MAX];
+
+	cmd_in.pending = false;
+	if (pkz_cmd_expired(cmd_in.has_expiry, cmd_in.expiry_s, cmd_in.arrived_ms,
+			    k_uptime_get())) {
+		LOG_WRN("command expired before it could run");
+		return;
+	}
+	/* The broker lets the device publish only to its own cmd/res. */
+	topic(want, sizeof(want), "cmd/res");
+	if (strcmp(cmd_in.res_topic, want) != 0) {
+		LOG_WRN("command asks for an answer on %s", cmd_in.res_topic);
+		return;
+	}
+
+	pkz_hex(cmd_in.corr, MIN(cmd_in.corr_len, 16), cmd.id);
+	pkz_writer_init(&w, pkz_msg_buf, sizeof(pkz_msg_buf));
+	if (pkz_val_doc(&doc, cmd_in.fmt, cmd_in.payload, cmd_in.len) < 0) {
+		static const uint8_t empty_map[] = {0xa0};
+
+		/* Answer "invalid" rather than leave the sender waiting. */
+		pkz_val_doc(&doc, PKZ_FMT_CBOR, empty_map, sizeof(empty_map));
+	}
+	pkz_cmd_run(&doc, pkz_remote(), &cmd, &w);
+	if (!pkz_writer_ok(&w)) {
+		LOG_ERR("answer to %s too large", cmd.name);
+		return;
+	}
+	(void)publish_to(cmd_in.res_topic, pkz_msg_buf, pkz_writer_len(&w), false, cmd_in.corr,
+			 cmd_in.corr_len);
+}
+
+void pkz_session_service(void)
+{
+	static uint8_t rec[CONFIG_PKZ_MSG_BUF_SIZE];
+	enum pkz_rec_kind kind;
+	size_t len;
+	int ret;
+
+	if (cmd_in.pending) {
+		run_command();
+	}
+	if (!connected || store_mid != 0) {
+		return;
+	}
+	do {
+		ret = pkz_store_peek(&kind, rec, sizeof(rec), &len);
+	} while (ret == -EAGAIN);
+	if (ret < 0) {
+		return;
+	}
+	ret = pkz_publish(kind == PKZ_REC_EVENT ? "event" : "up", rec, len, false);
+	if (ret > 0) {
+		store_mid = ret;
+	}
+}

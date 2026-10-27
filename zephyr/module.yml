@@ -1,0 +1,5 @@
+name: parkeze-net-zephyr
+build:
+  cmake: .
+  kconfig: Kconfig
+west-commands: scripts/west-commands.yml

@@ -1,0 +1,305 @@
+# Copyright (c) 2026 Parkeze, Inc.
+# SPDX-License-Identifier: Apache-2.0
+
+menuconfig PARKEZE_NET
+	bool "Parkeze Net device SDK"
+	depends on NETWORKING
+	select NET_SOCKETS
+	select ZCBOR
+	select JSON_LIBRARY
+	select JSON_LIBRARY_FP_SUPPORT
+	select FCB
+	select ZVFS_EVENTFD
+	select SNTP
+	select NET_MGMT
+	select NET_MGMT_EVENT
+	select NET_MGMT_EVENT_INFO
+	select NET_CONNECTION_MANAGER
+	select HTTP_CLIENT
+	select HTTP_PARSER_URL
+	select MQTT_LIB
+	select MQTT_LIB_TLS
+	select NET_SOCKETS_SOCKOPT_TLS
+	select TLS_CREDENTIALS
+	select MBEDTLS
+	select MBEDTLS_PSA_CRYPTO_C
+	select MBEDTLS_X509_CRT_PARSE_C
+	select MBEDTLS_X509_CSR_WRITE_C
+	select MBEDTLS_PEM_PARSE_C
+	select MBEDTLS_PEM_WRITE_C
+	select MBEDTLS_PK_PARSE_C
+	select MBEDTLS_PK_WRITE_C
+	select SECURE_STORAGE
+	select PSA_WANT_ALG_ECDSA
+	select PSA_WANT_ALG_SHA_256
+	select PSA_WANT_ECC_SECP_R1_256
+	select PSA_WANT_KEY_TYPE_ECC_KEY_PAIR_GENERATE
+	select PSA_WANT_KEY_TYPE_ECC_KEY_PAIR_IMPORT
+	select PSA_WANT_KEY_TYPE_ECC_KEY_PAIR_EXPORT
+	select PSA_WANT_KEY_TYPE_ECC_PUBLIC_KEY
+	select PSA_WANT_ALG_HMAC
+	select PSA_WANT_ALG_PBKDF2_HMAC
+	select PSA_WANT_KEY_TYPE_PASSWORD
+	select BASE64
+	# TLS 1.2 with ECDHE-ECDSA to the broker; the Parkeze host's public
+	# chains also use P-384 and RSA signatures.
+	imply MBEDTLS_SSL_PROTO_TLS1_2
+	imply MBEDTLS_SSL_SERVER_NAME_INDICATION
+	imply MBEDTLS_KEY_EXCHANGE_ECDHE_ECDSA_ENABLED
+	imply PSA_WANT_ALG_ECDH
+	imply PSA_WANT_ALG_GCM
+	imply PSA_WANT_KEY_TYPE_AES
+	imply PSA_WANT_ALG_SHA_384
+	imply PSA_WANT_ECC_SECP_R1_384
+	imply PSA_WANT_KEY_TYPE_RSA_PUBLIC_KEY
+	imply PSA_WANT_ALG_RSA_PKCS1V15_SIGN
+	help
+	  Needs FLASH_MAP (the store) and SETTINGS (credentials, seq and
+	  settings) enabled too. Depending on them, or on NET_SOCKETS, would
+	  make a Kconfig dependency loop through the network symbols this
+	  selects.
+
+	  Makes the application a Parkeze Net IP device over the MQTT 5 binding
+	  of device protocol v0: enrollment, the session, readings, events,
+	  state, settings, commands and firmware updates.
+
+if PARKEZE_NET
+
+module = PKZ
+module-str = parkeze_net
+source "subsys/logging/Kconfig.template.log_config"
+
+menu "Network"
+
+config PKZ_NET_HOST
+	string "Parkeze Net host"
+	default "net.parkeze.com"
+	help
+	  Where enrollment is posted. Firmware offers name this host too.
+
+config PKZ_NET_PORT
+	int "Parkeze Net HTTP(S) port"
+	default 443
+
+config PKZ_NET_TLS
+	bool "Use TLS to the Parkeze Net host"
+	default y
+	help
+	  Turn off only for the local development stack, which serves
+	  enrollment over plain HTTP.
+
+config PKZ_HTTPS_CA_FILE
+	string "PEM roots that verify the Parkeze Net host"
+	default ""
+	help
+	  Empty uses certs/https-roots.pem from this module: the public roots
+	  the host's certificates chain to.
+
+config PKZ_BROKER_ADDR_OVERRIDE
+	string "Connect to this address instead of the enrolled broker host"
+	default ""
+	help
+	  For development: a native_sim device reaches the host's broker at
+	  192.0.2.2, while the enrolled host name stays what TLS checks.
+
+config PKZ_SNTP_SERVER
+	string "SNTP server"
+	default "pool.ntp.org"
+	help
+	  Readings carry Unix time, so the clock is set from this server once
+	  the network is up, and every PKZ_SNTP_RESYNC_MINUTES after. Empty
+	  leaves the clock to the application.
+
+config PKZ_SNTP_RESYNC_MINUTES
+	int "Minutes between SNTP syncs"
+	default 360
+
+config PKZ_BACKOFF_MIN_SECONDS
+	int "First reconnect delay"
+	default 2
+
+config PKZ_BACKOFF_MAX_SECONDS
+	int "Longest reconnect delay"
+	default 300
+
+config PKZ_KEEPALIVE_SECONDS
+	int "MQTT keepalive"
+	default 240
+	help
+	  Protocol section 3: under typical cellular NAT idle timeouts.
+
+config PKZ_MQTT_RX_BUF_SIZE
+	int "MQTT receive buffer"
+	default 512
+
+config PKZ_MQTT_TX_BUF_SIZE
+	int "MQTT transmit buffer"
+	default 512
+
+config PKZ_CMD_MAX_SIZE
+	int "Largest command request accepted"
+	default 4096
+
+config PKZ_MSG_BUF_SIZE
+	int "Largest outgoing message"
+	default 4096
+	help
+	  One buffer encodes every outgoing message (state, settings, an up
+	  batch, a command response). The protocol allows 64 KiB.
+
+config PKZ_THREAD_STACK_SIZE
+	int "Stack of the SDK thread"
+	default 6144
+
+config PKZ_THREAD_PRIORITY
+	int "Priority of the SDK thread"
+	default 7
+
+config PKZ_SEC_TAG_BASE
+	int "First TLS credential tag the SDK uses"
+	default 4100
+	help
+	  The SDK uses three tags from here: the broker session, a renewed
+	  certificate on trial, and the Parkeze Net host's roots.
+
+config PKZ_PSA_KEY_ID_BASE
+	hex "First PSA key id the SDK uses"
+	default 0x504b5a00
+	help
+	  Two persistent key ids from here hold the device key and, during
+	  renewal, its successor.
+
+endmenu
+
+menu "Readings and store"
+
+config PKZ_ENTRY_COALESCE_MS
+	int "Gather changes for this long into one entry"
+	default 1000
+
+config PKZ_BATCH_SECONDS
+	int "Close an up batch after this long"
+	default 15
+
+config PKZ_BATCH_MAX_ENTRIES
+	int "Entries per up batch"
+	default 100
+	range 1 100
+	help
+	  The protocol allows up to 100.
+
+config PKZ_BATCH_MAX_VALUES
+	int "Values per up batch"
+	default 400
+
+config PKZ_STORE_MAX_SECTORS
+	int "Most flash sectors the store uses"
+	default 32
+
+config PKZ_SEQ_RESERVE
+	int "seq values reserved per settings write"
+	default 256
+	help
+	  seq survives reboots by writing a high-water mark this far ahead,
+	  rather than writing every value. A reboot skips the rest of the
+	  block; the network only drops a seq it has already taken.
+
+config PKZ_FIELDS_MAX
+	int "Most fields in the manifest"
+	default 64
+
+config PKZ_EVENT_QUEUE
+	int "Events waiting to be stored"
+	default 8
+
+config PKZ_EVENT_DATA_MAX
+	int "Members of an event's data"
+	default 6
+
+config PKZ_EVENT_STR_MAX
+	int "Bytes of strings in an event's data"
+	default 96
+
+endmenu
+
+menu "Settings"
+
+config PKZ_SETTINGS_MAX
+	int "Most settings in the schema"
+	default 32
+
+config PKZ_SETTING_STR_MAX
+	int "Longest string setting"
+	default 32
+
+endmenu
+
+menu "Commands"
+
+config PKZ_SHELL_EXEC
+	bool "The shell.exec command"
+	depends on SHELL
+	select SHELL_BACKEND_DUMMY
+	default y
+	help
+	  Runs a shell line for an org admin. A device that disallows it marks
+	  shell.exec remote: false in its commands.json.
+
+config PKZ_SHELL_EXEC_OUTPUT_MAX
+	int "Output returned by shell.exec"
+	depends on PKZ_SHELL_EXEC
+	default 1024
+
+endmenu
+
+menu "Firmware updates"
+
+config PKZ_OTA
+	bool "ota.offer"
+	depends on IMG_MANAGER && MCUBOOT_IMG_MANAGER && REBOOT
+	select IMG_ENABLE_IMAGE_CHECK
+	default y
+
+config PKZ_OTA_CONFIRM_ON_CONNECT
+	bool "Confirm a new image once its first session is up"
+	depends on PKZ_OTA
+	default y
+	help
+	  The default criteria. An application with its own calls
+	  pkz_ota_confirm() itself and turns this off.
+
+config PKZ_OTA_CHUNK
+	int "Bytes asked for per range request"
+	depends on PKZ_OTA
+	default 65536
+
+config PKZ_OTA_STACK_SIZE
+	int "Stack of the download"
+	depends on PKZ_OTA
+	default 6144
+
+endmenu
+
+config PKZ_SHELL
+	bool "pkz shell commands"
+	depends on SHELL
+	default y
+
+config PKZ_HTTP_AUTH
+	bool "Authorization helper for HTTP server handlers"
+	depends on HTTP_SERVER
+	select HTTP_SERVER_CAPTURE_HEADERS
+	default y
+
+endif # PARKEZE_NET
+
+# The protocol is MQTT 5 (its content type, response topic and correlation
+# data); a choice symbol cannot be selected, so the module sets the default.
+choice MQTT_VERSION_SUPPORT
+	default MQTT_VERSION_5_0 if PARKEZE_NET
+endchoice
+
+# The SDK's thread waits on an eventfd beside its socket; leave room for the
+# application's own (the HTTP server takes one).
+config ZVFS_EVENTFD_MAX
+	default 4 if PARKEZE_NET

@@ -1,0 +1,5 @@
+[
+  { "name": "led.set", "title": "LED", "role": "operator", "remote": true, "expirySeconds": 30,
+    "params": { "type": "object", "required": ["on"], "properties": { "on": { "type": "boolean" } } } },
+  { "name": "factory.reset", "title": "Factory reset", "role": "owner", "remote": false }
+]

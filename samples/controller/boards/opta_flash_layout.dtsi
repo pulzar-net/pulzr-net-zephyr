@@ -1,0 +1,59 @@
+/*
+ * Internal flash shared by MCUboot and the application (sysbuild).
+ *
+ * The M4 core is not used, so the M7 takes both 1 MB banks. Arduino's
+ * bootloader stays at 0x08000000 (its double-tap USB DFU keeps working) and
+ * jumps to 0x08040000, where MCUboot lives.
+ *
+ *   0x000000  256 KB  Arduino bootloader (never written)
+ *   0x040000  128 KB  MCUboot
+ *   0x060000  640 KB  slot0: running firmware
+ *   0x100000  640 KB  slot1: ota.offer's download (bank 2)
+ *   0x1A0000  128 KB  scratch for MCUboot's swap
+ * Sectors are 128 KB, so every boundary is sector aligned.
+ */
+
+/delete-node/ &boot_partition;
+/delete-node/ &slot0_partition;
+
+&flash0 {
+	reg = <0x08000000 DT_SIZE_M(2)>;
+	ranges = <0 0x08000000 DT_SIZE_M(2)>;
+
+	partitions {
+		#address-cells = <1>;
+		#size-cells = <1>;
+		ranges;
+
+		arduino_bootloader: partition@0 {
+			compatible = "zephyr,mapped-partition";
+			label = "arduino-bootloader";
+			reg = <0x00000000 DT_SIZE_K(256)>;
+			read-only;
+		};
+
+		boot_partition: partition@40000 {
+			compatible = "zephyr,mapped-partition";
+			label = "mcuboot";
+			reg = <0x00040000 DT_SIZE_K(128)>;
+		};
+
+		slot0_partition: partition@60000 {
+			compatible = "zephyr,mapped-partition";
+			label = "image-0";
+			reg = <0x00060000 DT_SIZE_K(640)>;
+		};
+
+		slot1_partition: partition@100000 {
+			compatible = "zephyr,mapped-partition";
+			label = "image-1";
+			reg = <0x00100000 DT_SIZE_K(640)>;
+		};
+
+		scratch_partition: partition@1a0000 {
+			compatible = "zephyr,mapped-partition";
+			label = "image-scratch";
+			reg = <0x001a0000 DT_SIZE_K(128)>;
+		};
+	};
+};

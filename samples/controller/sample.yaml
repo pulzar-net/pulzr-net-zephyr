@@ -1,0 +1,17 @@
+sample:
+  name: Parkeze Net controller
+  description: Commands, settings, zbus events, firmware updates and a web UI behind the assertion check
+common:
+  tags: parkeze
+  harness: console
+  harness_config:
+    type: one_line
+    regex:
+      - "Parkeze Net SDK"
+tests:
+  sample.parkeze.controller:
+    platform_allow:
+      - native_sim
+      - arduino_opta/stm32h747xx/m7
+    integration_platforms:
+      - native_sim

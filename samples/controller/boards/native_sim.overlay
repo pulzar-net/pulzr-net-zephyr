@@ -1,0 +1,21 @@
+/*
+ * slot1 stays for ota.offer. native_sim has no bootloader to swap through the
+ * scratch area, so the store takes it.
+ */
+/delete-node/ &scratch_partition;
+
+&flash0 {
+	partitions {
+		pkz_store_partition: partition@de000 {
+			compatible = "zephyr,mapped-partition";
+			label = "pkz-store";
+			reg = <0x000de000 0x0001e000>;
+		};
+	};
+};
+
+/ {
+	chosen {
+		parkeze,store-partition = &pkz_store_partition;
+	};
+};

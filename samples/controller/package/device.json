@@ -1,0 +1,29 @@
+{
+  "schema": 0,
+  "vendor": "parkeze-samples",
+  "model": "controller",
+  "transport": "ip",
+  "fields": [
+    { "id": "cham.t", "type": "number", "unit": "Cel", "quantity": "temperature", "channel": "chamber",
+      "label": "Chamber", "deadband": 0.2, "heartbeat": 300, "staleAfter": 900 },
+    { "id": "do.heater", "type": "bool", "label": "Heater", "heartbeat": 900 },
+    { "id": "sys.mode", "type": "int", "label": "Mode", "heartbeat": 900 }
+  ],
+  "states": [
+    { "field": "sys.mode", "values": [
+        { "value": 0, "label": "Off", "color": "neutral" },
+        { "value": 1, "label": "Auto", "color": "success" },
+        { "value": 2, "label": "Hold", "color": "warning" } ] }
+  ],
+  "events": [ { "name": "alarm.raised", "severity": "critical", "label": "Alarm" } ],
+  "settings": {
+    "type": "object",
+    "properties": {
+      "setpoint.t": { "type": "number", "minimum": 10, "maximum": 70, "default": 45 },
+      "band.t": { "type": "number", "minimum": 0.5, "maximum": 8, "default": 2 },
+      "strategy.blower": { "enum": ["continuous", "cycled"], "default": "continuous" }
+    }
+  },
+  "ui": { "port": 8080, "path": "/", "ws": false },
+  "firmware": { "format": "mcuboot" }
+}

@@ -1,0 +1,26 @@
+/*
+ * The QSPI flash's user area holds the settings (credentials, seq, settings)
+ * and the store. Its 4 KiB sectors suit both.
+ */
+/delete-node/ &storage_partition;
+
+&qspi_flash {
+	partitions {
+		settings_partition: partition@700000 {
+			label = "settings";
+			reg = <0x700000 DT_SIZE_K(256)>;
+		};
+
+		pkz_store_partition: partition@740000 {
+			label = "pkz-store";
+			reg = <0x740000 DT_SIZE_K(512)>;
+		};
+	};
+};
+
+/ {
+	chosen {
+		zephyr,settings-partition = &settings_partition;
+		parkeze,store-partition = &pkz_store_partition;
+	};
+};

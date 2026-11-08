@@ -13,6 +13,8 @@ device runs by and the package hash it reports as `state.package`.
 - **Enrollment**: a P-256 key generated in PSA and kept in secure storage, a
   CSR, one HTTPS call with a code from the console. The certificate, the
   broker's CA chain and the assertion key go into the settings subsystem.
+  The device is known by the default interface's MAC, the one a gateway's LAN
+  sees, so an application with a second port sets the default first.
 - **The session**: MQTT 5 over TLS with the device certificate, the EUI as
   client id, the will, keepalive, and backoff across `conn_mgr` interface
   events.

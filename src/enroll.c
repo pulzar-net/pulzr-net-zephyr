@@ -44,19 +44,28 @@ static const struct json_obj_descr req_descr[] = {
 	JSON_OBJ_DESCR_PRIM(struct enroll_req, eui, JSON_TOK_STRING),
 };
 
-/* The first interface with a MAC-48, as the network matches it against a gateway's LAN. */
+static bool mac_of(struct net_if *iface, uint8_t mac[6])
+{
+	struct net_linkaddr *ll = iface != NULL ? net_if_get_link_addr(iface) : NULL;
+
+	if (ll == NULL || ll->len != 6) {
+		return false;
+	}
+	memcpy(mac, ll->addr, 6);
+	return true;
+}
+
+/* The MAC the network matches against a gateway's LAN: the default
+ * interface's, the one the application routes through, so a device with a
+ * second port (a USB service link, say) is not known by that port's. Failing
+ * that, the first interface with a MAC-48. */
 static bool find_mac(uint8_t mac[6])
 {
+	if (mac_of(net_if_get_default(), mac)) {
+		return true;
+	}
 	for (int i = 1; i <= 8; i++) {
-		struct net_if *iface = net_if_get_by_index(i);
-		struct net_linkaddr *ll;
-
-		if (iface == NULL) {
-			continue;
-		}
-		ll = net_if_get_link_addr(iface);
-		if (ll != NULL && ll->len == 6) {
-			memcpy(mac, ll->addr, 6);
+		if (mac_of(net_if_get_by_index(i), mac)) {
 			return true;
 		}
 	}

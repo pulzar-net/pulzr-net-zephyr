@@ -79,11 +79,61 @@ static int cmd_send(const struct shell *sh, size_t argc, char **argv)
 	return 0;
 }
 
+#if defined(CONFIG_PKZ_MODBUS_BRIDGE)
+/* pkz modbus scan <iface> [first] [last]: what answers, as it answers */
+static int cmd_modbus_scan(const struct shell *sh, size_t argc, char **argv)
+{
+	static struct pkz_modbus_scan st;
+	unsigned long first = argc > 2 ? strtoul(argv[2], NULL, 10) : 1;
+	unsigned long last = argc > 3 ? strtoul(argv[3], NULL, 10) : 247;
+	struct pkz_modbus_scan_req req = {
+		.iface = argv[1],
+		.first = MIN(first, 255),
+		.last = MIN(last, 255),
+	};
+	int shown = 0;
+	int ret = pkz_modbus_scan(&req);
+
+	if (ret < 0) {
+		shell_error(sh, "%s", ret == -EBUSY    ? "a scan is running"
+				      : ret == -ENODEV ? "no such Modbus interface"
+						       : "addresses are 1-247, first <= last");
+		return ret;
+	}
+	shell_print(sh, "asking %s %u-%u, holding registers 0-1", req.iface, req.first, req.last);
+	do {
+		k_msleep(500);
+		pkz_modbus_scan_status(&st);
+		for (; shown < st.n_hits; shown++) {
+			const struct pkz_modbus_hit *h = &st.hits[shown];
+
+			if (h->err == 0) {
+				shell_print(sh, "%3u  %5u %5u", h->unit, h->regs[0], h->regs[1]);
+			} else {
+				shell_print(sh, "%3u  %s %d", h->unit,
+					    h->err > 0 ? "exception" : "garbled reply (CRC)", h->err);
+			}
+		}
+	} while (st.running);
+	shell_print(sh, "%u answered, %u silent", st.n_hits + st.dropped, st.timeouts);
+	return 0;
+}
+
+SHELL_STATIC_SUBCMD_SET_CREATE(pkz_modbus_cmds,
+	SHELL_CMD_ARG(scan, NULL, "Ask every address: pkz modbus scan <iface> [first] [last]",
+		      cmd_modbus_scan, 2, 2),
+	SHELL_SUBCMD_SET_END);
+#define PKZ_MODBUS_CMD SHELL_CMD(modbus, &pkz_modbus_cmds, "Modbus bridge", NULL),
+#else
+#define PKZ_MODBUS_CMD
+#endif
+
 SHELL_STATIC_SUBCMD_SET_CREATE(pkz_cmds,
 	SHELL_CMD_ARG(status, NULL, "Session, store and clock", cmd_status, 1, 0),
 	SHELL_CMD_ARG(enroll, NULL, "Enroll with a code: pkz enroll <code>", cmd_enroll, 2, 0),
 	SHELL_CMD_ARG(send, NULL, "Report a reading now: pkz send <field> <value>", cmd_send, 3,
 		      0),
+	PKZ_MODBUS_CMD
 	SHELL_SUBCMD_SET_END);
 
 SHELL_CMD_REGISTER(pkz, &pkz_cmds, "Parkeze Net", NULL);

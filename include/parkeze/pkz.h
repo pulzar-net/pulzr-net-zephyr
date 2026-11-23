@@ -170,6 +170,75 @@ int pkz_setting_set_str(const char *key, const char *v);
  */
 int pkz_modbus_config(const char *json, size_t len);
 
+#if defined(CONFIG_PKZ_MODBUS_BRIDGE)
+/** One address's answer to a scan's read. */
+struct pkz_modbus_hit {
+	uint8_t unit;
+	/** 0: read, regs hold the registers; > 0: the unit's Modbus exception code (it is
+	 *  there and said no); -EIO: a garbled reply (bad CRC, or another unit's frame) */
+	int8_t err;
+	uint16_t regs[2];
+};
+
+/** What a scan asks each address: two registers from @p address with @p function. */
+struct pkz_modbus_scan_req {
+	/** A zephyr,modbus-serial interface already set up: one the application runs
+	 *  (named in modbus_shared) or one the bridge's configuration polls. */
+	const char *iface;
+	uint8_t first;    /**< 1-247 */
+	uint8_t last;     /**< first-247 */
+	uint8_t function; /**< 3 (holding) or 4 (input); 0 = 3 */
+	uint16_t address;
+	/** Progress, from the bridge thread: each answer (@p hit), and NULL for an
+	 *  address that stayed silent. @p next is the address asked next, 0 when done. */
+	void (*progress)(const struct pkz_modbus_hit *hit, uint8_t next, void *user);
+	void *user;
+};
+
+/** A scan's state: running, or the last one's results. */
+struct pkz_modbus_scan {
+	bool running;
+	char iface[24];
+	uint8_t first, last;
+	uint8_t next;      /**< the address being asked; 0 when not running */
+	uint16_t timeouts; /**< addresses that never answered */
+	uint8_t n_hits;
+	uint8_t dropped;   /**< answers past CONFIG_PKZ_MODBUS_SCAN_HITS, counted only */
+	struct pkz_modbus_hit hits[CONFIG_PKZ_MODBUS_SCAN_HITS];
+};
+
+/**
+ * CONFIG_PKZ_MODBUS_BRIDGE: read two registers from one address now, from the
+ * caller's thread. Zephyr's client lock keeps it apart from every other user of
+ * the interface on the wire.
+ *
+ * @retval 0 read
+ * @retval >0 the unit's Modbus exception code
+ * @retval -ETIMEDOUT no answer
+ * @retval -EIO a garbled reply
+ * @retval -ENODEV no such interface, or nothing has set it up
+ */
+int pkz_modbus_probe(const char *iface, uint8_t unit, uint8_t function, uint16_t address,
+		     uint16_t regs[2]);
+
+/**
+ * CONFIG_PKZ_MODBUS_BRIDGE: ask every address in a range, a few at a time in
+ * the bridge's thread between its polls, so the application's own polling and
+ * the bridge's go on. A unit that answers and that no bus of the configuration
+ * polls is reported to Pulzr as `state` on modbus:<EUI>.<bus>.<unit>, which
+ * Pulzr lists as found under the device for someone to add; <bus> is the
+ * configured RTU bus on that interface, else the interface's name.
+ *
+ * @retval -EBUSY a scan is running
+ * @retval -EINVAL a bad range or function
+ * @retval -ENODEV no such interface
+ */
+int pkz_modbus_scan(const struct pkz_modbus_scan_req *req);
+
+/** CONFIG_PKZ_MODBUS_BRIDGE: the running scan, or the last one's results. */
+void pkz_modbus_scan_status(struct pkz_modbus_scan *out);
+#endif /* CONFIG_PKZ_MODBUS_BRIDGE */
+
 /**
  * Reboot into the staged image: from the install hook, or later from any
  * thread once it is safe. The device says offline first. Returns only if

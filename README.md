@@ -245,6 +245,36 @@ write. There is no discovery message: Pulzr learns of a unit from its first
 `state` or `up`, as from pulzr-edge, and lists it under the device until
 someone adds it. `pkz status` lists the units and whether each answers.
 
+### Scanning a bus
+
+`pkz_modbus_scan()` asks every address in a range (1–247) of an RTU interface
+that is already set up, the application's (named in `modbus_shared`) or one the
+configuration polls, for two registers with function 3 or 4. It goes a few
+addresses at a time (`CONFIG_PKZ_MODBUS_SCAN_STEP`) in the bridge's thread
+between its polls, and needs no lock of its own: Zephyr's client lock keeps the
+application, the bridge and the scan apart on the wire, so the application's
+own polling goes on. `pkz_modbus_scan_status()` has its progress and what
+answered; `progress` in the request is called for each address.
+
+| Answer | `err` | |
+|---|---|---|
+| Read | 0 | `regs` hold the two registers |
+| Exception | > 0, the Modbus code | a unit is there and refused that read |
+| Garbled | `-EIO` | a reply with a bad CRC, or another unit's frame: two units on one address, or noise |
+| Silent | (counted in `timeouts`) | |
+
+`pkz_modbus_probe()` is the same read of one address, from the caller's thread.
+`pkz modbus scan <iface> [first] [last]` runs one from the shell and prints
+each answer as it comes.
+
+A unit that answers (read or exception) and that no bus of the configuration
+polls is reported once as `state`, `{"v":1,"online":true,"last_heard":…,
+"diag":{"scan":{"function":3,"address":0,"regs":[662,214]}}}` (or
+`"exception":2`), on `modbus:<EUI>.<bus>.<unit>`: the configured RTU bus on
+that interface, else the interface's own name (`modbus0`). Pulzr lists it
+under **Found** like any unit it has not been told about; to poll it, add it
+there and give modbus.config a bus with that id.
+
 ## Samples
 
 - `samples/reporter`: a few readings, an event, a command and a `remote: false`

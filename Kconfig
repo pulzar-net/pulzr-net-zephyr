@@ -351,6 +351,14 @@ config PKZ_MODBUS_CMD_QUEUE
 	int "Commands to units waiting for the bus"
 	default 4
 
+config PKZ_MODBUS_SCAN_HITS
+	int "Answers a scan keeps"
+	default 32
+
+config PKZ_MODBUS_SCAN_STEP
+	int "Addresses a scan asks between two of the bridge's polls"
+	default 8
+
 config PKZ_MODBUS_STACK_SIZE
 	int "Stack of the bridge thread"
 	default 4096

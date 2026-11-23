@@ -1274,6 +1274,176 @@ int64_t pkz_mb_poll(int64_t now)
 	return next;
 }
 
+/* ------------------------------------------------------------ scanning */
+
+/*
+ * A scan is asked of the bridge's thread and taken a step at a time between
+ * its polls: no lock of its own, since Zephyr's client lock already keeps every
+ * user of an interface (the application's, the bridge's, this) apart on the
+ * wire. What it found that the configuration does not poll goes to Pulzr as
+ * `state`, which Pulzr lists as found under the device.
+ */
+static K_MUTEX_DEFINE(scan_mtx);
+static struct pkz_modbus_scan scan;
+static struct pkz_modbus_scan_req scan_req;
+
+int pkz_modbus_probe(const char *iface, uint8_t unit, uint8_t function, uint16_t address,
+		     uint16_t regs[2])
+{
+	int i = modbus_iface_get_by_name(iface);
+
+	if (i < 0) {
+		return -ENODEV;
+	}
+	return function == 4 ? modbus_read_input_regs(i, unit, address, regs, 2)
+			     : modbus_read_holding_regs(i, unit, address, regs, 2);
+}
+
+int pkz_modbus_scan(const struct pkz_modbus_scan_req *req)
+{
+	int ret = 0;
+
+	if (req->iface == NULL || strlen(req->iface) >= sizeof(scan.iface) ||
+	    strncmp(req->iface, "RAW_", 4) == 0 || req->first < 1 || req->last > 247 ||
+	    req->first > req->last || !(req->function == 0 || req->function == 3 ||
+					req->function == 4)) {
+		return -EINVAL;
+	}
+	if (modbus_iface_get_by_name(req->iface) < 0) {
+		return -ENODEV;
+	}
+	k_mutex_lock(&scan_mtx, K_FOREVER);
+	if (scan.running) {
+		ret = -EBUSY;
+	} else {
+		scan_req = *req;
+		scan_req.function = req->function ? req->function : 3;
+		memset(&scan, 0, sizeof(scan));
+		strcpy(scan.iface, req->iface);
+		scan.first = req->first;
+		scan.last = req->last;
+		scan.next = req->first;
+		scan.running = true;
+	}
+	k_mutex_unlock(&scan_mtx);
+	if (ret == 0) {
+		LOG_INF("modbus: scanning %s %u-%u", req->iface, req->first, req->last);
+		k_sem_give(&wake);
+	}
+	return ret;
+}
+
+void pkz_modbus_scan_status(struct pkz_modbus_scan *out)
+{
+	k_mutex_lock(&scan_mtx, K_FOREVER);
+	*out = scan;
+	k_mutex_unlock(&scan_mtx);
+}
+
+/* Pulzr learns of a unit nobody polls from its first message: this one. */
+static void report_found(const struct pkz_modbus_scan_req *req, const struct pkz_modbus_hit *h)
+{
+	const char *bus = req->iface;
+	int iface = modbus_iface_get_by_name(req->iface);
+	char key[64];
+
+	if (!pkz_creds.enrolled || !pkz_time_ok()) {
+		return;
+	}
+	for (int i = 0; i < tab.n_buses; i++) {
+		if (!tab.buses[i].tcp && tab.buses[i].iface == iface) {
+			bus = tab.buses[i].id;
+			for (int j = 0; j < tab.n_units; j++) {
+				if (tab.units[j].bus == i && tab.units[j].id == h->unit) {
+					return; /* polled already, and reported as such */
+				}
+			}
+		}
+	}
+	/* A bus in a key is a-z, 0-9 and -: an interface's name usually is. */
+	for (const char *c = bus; *c != '\0'; c++) {
+		if (!((*c >= 'a' && *c <= 'z') || (*c >= '0' && *c <= '9') || *c == '-')) {
+			LOG_WRN("modbus: %s is no bus id for a key; unit %u not reported", bus,
+				h->unit);
+			return;
+		}
+	}
+	snprintk(key, sizeof(key), "modbus:%s.%s.%u", pkz_creds.eui, bus, h->unit);
+	body_start();
+	put("\"online\":true,\"last_heard\":");
+	put_ts(pkz_now_ms());
+	put(",\"diag\":{\"scan\":{\"function\":%u,\"address\":%u,", req->function,
+	    req->address);
+	if (h->err > 0) {
+		put("\"exception\":%d}}}", h->err);
+	} else {
+		put("\"regs\":[%u,%u]}}}", h->regs[0], h->regs[1]);
+	}
+	emit(key, "state");
+}
+
+bool pkz_mb_scan_step(void)
+{
+	struct pkz_modbus_scan_req req;
+	char iface[sizeof(scan.iface)];
+
+	for (int k = 0; k < CONFIG_PKZ_MODBUS_SCAN_STEP; k++) {
+		struct pkz_modbus_hit h = { 0 };
+		uint8_t next;
+		int ret;
+
+		/* The scan's own copy: a new one may start once this one is done. */
+		k_mutex_lock(&scan_mtx, K_FOREVER);
+		h.unit = scan.running ? scan.next : 0;
+		req = scan_req;
+		strcpy(iface, scan.iface);
+		k_mutex_unlock(&scan_mtx);
+		if (h.unit == 0) {
+			return false;
+		}
+		req.iface = iface;
+		ret = pkz_modbus_probe(iface, h.unit, req.function, req.address, h.regs);
+		h.err = (int8_t)CLAMP(ret, -128, 127);
+
+		k_mutex_lock(&scan_mtx, K_FOREVER);
+		if (ret == -ETIMEDOUT) {
+			scan.timeouts++;
+		} else if (ret >= 0 || ret == -EIO) {
+			if (scan.n_hits < ARRAY_SIZE(scan.hits)) {
+				scan.hits[scan.n_hits++] = h;
+			} else {
+				scan.dropped++;
+			}
+		} else {
+			/* the interface itself failed: no point asking the rest */
+			LOG_ERR("modbus: scan of %s stopped at %u: %d", iface, h.unit, ret);
+			scan.last = h.unit;
+		}
+		scan.next = h.unit < scan.last ? h.unit + 1 : 0;
+		scan.running = scan.next != 0;
+		next = scan.next;
+		if (!scan.running) {
+			LOG_INF("modbus: scan of %s done, %u answered, %u silent", iface,
+				scan.n_hits + scan.dropped, scan.timeouts);
+		}
+		k_mutex_unlock(&scan_mtx);
+
+		if (ret != -ETIMEDOUT) {
+			LOG_INF("modbus: %s unit %u: %d", iface, h.unit, ret);
+		}
+		if (ret >= 0) {
+			report_found(&req, &h);
+		}
+		if (req.progress != NULL) {
+			req.progress(ret == -ETIMEDOUT ? NULL : &h, next, req.user);
+		}
+		if (next == 0) {
+			return false;
+		}
+	}
+	return true;
+}
+
 /* ------------------------------------------------------------ commands */
 
 struct write_op {
@@ -1626,6 +1796,10 @@ static void mb_main(void *a, void *b, void *c)
 			pkz_mb_run_cmd(&cmd);
 		}
 		next = pkz_mb_poll(k_uptime_get());
+		/* A scan goes on between polls, without waiting. */
+		if (pkz_mb_scan_step()) {
+			next = k_uptime_get();
+		}
 	}
 }
 

@@ -430,6 +430,38 @@ ZTEST(sdk, test_modbus_bridge)
 	EXPECT(RTU_KEY "/up", "\"setpoint\":80", "\"relay\":true");
 	drain();
 
+	/* A scan finds unit 17 alone, with what it holds. The configuration polls it
+	 * already, so Pulzr hears nothing new; the application's client goes on too. */
+	struct pkz_modbus_scan_req sreq = { .iface = "modbus0", .first = 15, .last = 18 };
+	struct pkz_modbus_scan st;
+
+	zassert_ok(pkz_modbus_scan(&sreq));
+	zassert_equal(pkz_modbus_scan(&sreq), -EBUSY);
+	while (pkz_mb_scan_step()) {
+	}
+	pkz_modbus_scan_status(&st);
+	zassert_false(st.running);
+	zassert_equal(st.n_hits, 1);
+	zassert_equal(st.hits[0].unit, UNIT);
+	zassert_equal(st.hits[0].err, 0);
+	zassert_equal(st.hits[0].regs[0], 80);
+	zassert_equal(st.timeouts, 3, "%u", st.timeouts);
+	zassert_false(next(), "%s %s", tail, msg);
+	sreq.address = 1; /* a register it lacks: there, and says so */
+	sreq.first = sreq.last = UNIT;
+	zassert_ok(pkz_modbus_scan(&sreq));
+	while (pkz_mb_scan_step()) {
+	}
+	pkz_modbus_scan_status(&st);
+	zassert_equal(st.hits[0].err, MODBUS_EXC_ILLEGAL_DATA_ADDR);
+	sreq.address = 0;
+	sreq.first = 0;
+	zassert_equal(pkz_modbus_scan(&sreq), -EINVAL);
+	sreq.iface = "modbus9";
+	sreq.first = 1;
+	zassert_equal(pkz_modbus_scan(&sreq), -ENODEV);
+	sreq.iface = "modbus0";
+
 	/* Refusals, before the bus is touched. */
 	command(RTU_KEY, "{\"v\":1,\"id\":\"c7e1a2b3-0003\",\"name\":\"settings.set\","
 			 "\"params\":{\"temp\":1}}");
@@ -466,6 +498,25 @@ ZTEST(sdk, test_modbus_bridge)
 	poll();
 	zassert_equal(modbus_read_input_regs(modbus_iface_get_by_name("modbus0"), UNIT, 0, &reg, 1),
 		      -ETIMEDOUT, "the application's interface is still set up");
+
+	/* With no bus on modbus0, a unit a scan finds is Pulzr's to add, under the
+	 * interface's name. */
+	struct modbus_iface_param srv = {
+		.mode = MODBUS_MODE_RTU,
+		.server = { .user_cb = &cbs, .unit_id = UNIT },
+		.serial = { .baud = 19200, .parity = UART_CFG_PARITY_NONE,
+			    .stop_bits = UART_CFG_STOP_BITS_1 },
+	};
+
+	zassert_ok(modbus_init_server(modbus_iface_get_by_name("modbus1"), srv));
+	drain();
+	zassert_ok(pkz_modbus_scan(&sreq));
+	while (pkz_mb_scan_step()) {
+	}
+	EXPECT("modbus:" EUI ".modbus0.17/state", "{\"v\":1,\"online\":true,\"last_heard\":17930",
+	       "\"diag\":{\"scan\":{\"function\":3,\"address\":0,\"regs\":[80,0]}}}");
+	zassert_false(next(), "%s %s", tail, msg);
+	zassert_ok(modbus_disable(modbus_iface_get_by_name("modbus1")));
 
 	/* Leave the other suites a device as they found it. */
 	(void)modbus_disable(modbus_iface_get_by_name("modbus0"));

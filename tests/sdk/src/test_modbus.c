@@ -179,10 +179,16 @@ static void servers_up(void)
 	};
 	int ls, one = 1;
 
+	struct modbus_iface_param app = rtu;
+
 	if (up) {
 		return;
 	}
 	up = true;
+	/* The application's own client on the bridge's RTU interface, set up first. */
+	app.server.user_cb = NULL;
+	app.rx_timeout = 200000;
+	zassert_ok(modbus_init_client(modbus_iface_get_by_name("modbus0"), app));
 	uart_emul_callback_tx_data_ready_set(uart0, wire, (void *)uart1);
 	uart_emul_callback_tx_data_ready_set(uart1, wire, (void *)uart0);
 	zassert_ok(modbus_init_server(modbus_iface_get_by_name("modbus1"), rtu));
@@ -215,6 +221,13 @@ static const char config[] =
 	" \"retries\":0,\"units\":[{\"id\":17,\"map\":{\"model\":\"test-meter\",\"heartbeat\":86400,\"fields\":["
 	"  {\"id\":\"temp\",\"function\":4,\"address\":0,\"type\":\"i16\",\"scale\":0.1}]}}]}"
 	"]}";
+
+static const char *const app_ifaces[] = { "modbus0", NULL };
+
+static const char tcp_only[] =
+	"{\"buses\":[{\"id\":\"lan-0\",\"kind\":\"tcp\",\"address\":\"127.0.0.1:5502\","
+	"\"units\":[{\"id\":17,\"map\":{\"model\":\"test-meter\",\"fields\":["
+	"{\"id\":\"temp\",\"function\":4,\"address\":0,\"type\":\"i16\"}]}}]}]}";
 
 #define RTU_KEY "modbus:" EUI ".rs485-0.17"
 #define TCP_KEY "modbus:" EUI ".lan-0.17"
@@ -346,6 +359,7 @@ ZTEST(sdk, test_modbus_bridge)
 	struct pkz_creds saved = pkz_creds;
 	struct timespec ts = { .tv_sec = 1793051880 };
 	char err[128] = "";
+	uint16_t reg;
 	union {
 		float f;
 		uint32_t u;
@@ -359,6 +373,8 @@ ZTEST(sdk, test_modbus_bridge)
 	holding[0] = 60;
 	coil = false;
 
+	/* As the application's pkz_config says it (the suite runs without pkz_init()). */
+	((struct pkz_config *)pkz_cfg())->modbus_shared = app_ifaces;
 	strcpy(pkz_creds.eui, EUI);
 	pkz_creds.enrolled = true;
 	sys_clock_settime(SYS_CLOCK_REALTIME, &ts);
@@ -444,7 +460,16 @@ ZTEST(sdk, test_modbus_bridge)
 	poll();
 	EXPECT(RTU_KEY "/state", "{\"v\":1,\"online\":false,\"package\":\"test-meter\"}");
 
+	/* A configuration without the RTU bus leaves the application's client as it was. */
+	zassert_ok(pkz_mb_configure(PKZ_FMT_JSON, tcp_only, strlen(tcp_only), err, sizeof(err)),
+		   "%s", err);
+	poll();
+	zassert_equal(modbus_read_input_regs(modbus_iface_get_by_name("modbus0"), UNIT, 0, &reg, 1),
+		      -ETIMEDOUT, "the application's interface is still set up");
+
 	/* Leave the other suites a device as they found it. */
+	(void)modbus_disable(modbus_iface_get_by_name("modbus0"));
+	((struct pkz_config *)pkz_cfg())->modbus_shared = NULL;
 	pkz_creds = saved;
 	ts.tv_sec = 0;
 	sys_clock_settime(SYS_CLOCK_REALTIME, &ts);

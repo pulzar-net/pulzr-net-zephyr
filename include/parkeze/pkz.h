@@ -57,6 +57,14 @@ struct pkz_config {
 	 * the network sends one with modbus.config. NULL for none.
 	 */
 	const char *modbus;
+	/**
+	 * CONFIG_PKZ_MODBUS_BRIDGE: the zephyr,modbus-serial interfaces (node
+	 * names, NULL-terminated) the application set up as clients itself, for
+	 * its own units. A bus on one shares it as it is, with the application's
+	 * baud, framing and timeout: the bridge never sets it up or disables it,
+	 * and Zephyr's client lock keeps the two from interleaving on the wire.
+	 */
+	const char *const *modbus_shared;
 };
 
 /**

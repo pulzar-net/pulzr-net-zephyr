@@ -84,6 +84,8 @@ struct mb_bus {
 	uint8_t retries;
 	uint16_t backoff_ms;
 	uint16_t turnaround_ms;
+	/* An interface the application runs (pkz_config.modbus_shared). */
+	bool shared;
 };
 
 struct mb_unit {
@@ -494,6 +496,10 @@ static int parse_bus(struct mb_table *t, const struct pkz_val *v, char *err, siz
 		    strncmp(serial, "RAW_", 4) == 0) {
 			return BAD("serial names a zephyr,modbus-serial node");
 		}
+		for (const char *const *n = pkz_cfg()->modbus_shared; n != NULL && *n != NULL;
+		     n++) {
+			b->shared = b->shared || strcmp(*n, serial) == 0;
+		}
 		if (whole(v, "baud", 9600, 300, 4000000, &d) < 0) {
 			return BAD("baud");
 		}
@@ -677,7 +683,9 @@ static int bus_open(struct mb_bus *b)
 		.rx_timeout = b->timeout_ms * 1000,
 	};
 
-	(void)modbus_disable(b->iface);
+	if (b->shared) {
+		return 0;
+	}
 #if defined(CONFIG_PKZ_MODBUS_TCP)
 	if (b->tcp) {
 		p.mode = MODBUS_MODE_RAW;
@@ -700,7 +708,9 @@ static void bus_close(struct mb_bus *b)
 		tcp_close(b);
 	}
 #endif
-	(void)modbus_disable(b->iface);
+	if (!b->shared) {
+		(void)modbus_disable(b->iface);
+	}
 }
 
 struct req {

@@ -153,8 +153,19 @@ socket.
    poll. The application calls nothing else: `pkz_init()` starts the bridge's
    thread, which polls once the device is enrolled and its clock is set.
 
-4. Leave nothing else on the bus: the bridge's thread owns the buses it is
-   configured with (`modbus_init_client()` on each).
+4. An RS-485 port the application already polls itself (its own sensors,
+   `modbus_init_client()` on the same interface) is shared, not taken over:
+   name it in `modbus_shared` and the bridge uses it as it is, with the
+   application's baud, framing and timeout, and never sets it up or
+   disables it. Zephyr's client takes the interface's lock for each request,
+   so the two never interleave on the wire; the bridge's units sit at other
+   addresses. Every other interface a bus names is the bridge's own, set up
+   by its thread.
+
+   ```c
+   static const char *const modbus_shared[] = { "modbus0", NULL };
+   static const struct pkz_config cfg = { ..., .modbus_shared = modbus_shared };
+   ```
 
 `samples/modbus-bridge` is all of this on the Opta (RTU on `modbus0`) and on
 `native_sim` (Modbus TCP to `127.0.0.1:1502`).

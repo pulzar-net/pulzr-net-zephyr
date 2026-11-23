@@ -36,13 +36,16 @@ LOG_MODULE_DECLARE(pkz, CONFIG_PKZ_LOG_LEVEL);
 
 #define CONNACK_WAIT_MS 15000
 #define CORR_MAX 64
-#define TOPIC_MAX 64
+/* pulzr/a/dev-<EUI>/d/modbus:<EUI>.<bus>.<unit>/cmd/res, the longest. */
+#define TOPIC_MAX 128
 
 static struct mqtt_client client;
 static struct net_sockaddr_storage broker;
 static uint8_t rx_buf[CONFIG_PKZ_MQTT_RX_BUF_SIZE];
 static uint8_t tx_buf[CONFIG_PKZ_MQTT_TX_BUF_SIZE];
 static char topic_prefix[40];
+/* The Modbus bridge's adapter topics: pulzr/a/dev-<EUI>/d/ */
+static char adapter_prefix[40];
 static char will_topic_str[TOPIC_MAX];
 static struct mqtt_topic will_topic;
 static uint8_t will_payload[16];
@@ -80,7 +83,7 @@ static void topic(char *buf, size_t size, const char *leaf)
 }
 
 static int publish_to(const char *t, const uint8_t *buf, size_t len, bool retain,
-		      const uint8_t *corr, size_t corr_len)
+		      const uint8_t *corr, size_t corr_len, const char *ct)
 {
 	struct mqtt_publish_param p = {0};
 	int ret;
@@ -92,8 +95,8 @@ static int publish_to(const char *t, const uint8_t *buf, size_t len, bool retain
 	p.message.payload.len = len;
 	p.message_id = mid();
 	p.retain_flag = retain;
-	p.prop.content_type.utf8 = (const uint8_t *)PKZ_CT_CBOR;
-	p.prop.content_type.size = strlen(PKZ_CT_CBOR);
+	p.prop.content_type.utf8 = (const uint8_t *)ct;
+	p.prop.content_type.size = strlen(ct);
 	if (corr != NULL) {
 		p.prop.correlation_data.data = (uint8_t *)corr;
 		p.prop.correlation_data.len = corr_len;
@@ -110,8 +113,33 @@ int pkz_publish(const char *leaf, const uint8_t *buf, size_t len, bool retain)
 		return -ENOTCONN;
 	}
 	topic(t, sizeof(t), leaf);
-	return publish_to(t, buf, len, retain, NULL, 0);
+	return publish_to(t, buf, len, retain, NULL, 0, PKZ_CT_CBOR);
 }
+
+#if defined(CONFIG_PKZ_MODBUS_BRIDGE)
+/* pulzr/a/dev-<EUI>/d/<key>/cmd: a command to a Modbus unit, for the bridge. */
+static bool take_adapter_command(const struct mqtt_publish_param *p)
+{
+	static struct pkz_mb_cmd c;
+	const char *t = (const char *)p->message.topic.topic.utf8;
+	size_t tlen = p->message.topic.topic.size;
+	size_t plen = strlen(adapter_prefix);
+	size_t klen = tlen - plen - strlen("/cmd");
+
+	if (tlen <= plen + strlen("/cmd") || memcmp(t, adapter_prefix, plen) != 0 ||
+	    memcmp(t + tlen - 4, "/cmd", 4) != 0 || klen >= sizeof(c.key) ||
+	    p->message.payload.len > sizeof(c.body)) {
+		return false;
+	}
+	memcpy(c.key, t + plen, klen);
+	c.key[klen] = '\0';
+	c.len = p->message.payload.len;
+	if (mqtt_readall_publish_payload(&client, c.body, c.len) == 0) {
+		(void)pkz_mb_cmd_in(&c);
+	}
+	return true;
+}
+#endif
 
 static void take_command(const struct mqtt_publish_param *p)
 {
@@ -119,6 +147,11 @@ static void take_command(const struct mqtt_publish_param *p)
 	char want[TOPIC_MAX];
 	int ret;
 
+#if defined(CONFIG_PKZ_MODBUS_BRIDGE)
+	if (take_adapter_command(p)) {
+		return;
+	}
+#endif
 	topic(want, sizeof(want), "cmd");
 	if (p->message.topic.topic.size != strlen(want) ||
 	    memcmp(p->message.topic.topic.utf8, want, strlen(want)) != 0 || cmd_in.pending ||
@@ -258,18 +291,27 @@ static int wait_connack(void)
 /* settings, state, then the store (protocol section 3). */
 static int connect_sequence(void)
 {
-	struct mqtt_topic sub_topic;
+	struct mqtt_topic sub_topic[2];
 	struct mqtt_subscription_list subs = {0};
 	struct pkz_writer w;
 	char cmd_topic[TOPIC_MAX];
+	char adapter_cmd[TOPIC_MAX];
 	int ret;
 
 	topic(cmd_topic, sizeof(cmd_topic), "cmd");
-	sub_topic.topic.utf8 = (const uint8_t *)cmd_topic;
-	sub_topic.topic.size = strlen(cmd_topic);
-	sub_topic.qos = MQTT_QOS_1_AT_LEAST_ONCE;
-	subs.list = &sub_topic;
+	sub_topic[0].topic.utf8 = (const uint8_t *)cmd_topic;
+	sub_topic[0].topic.size = strlen(cmd_topic);
+	sub_topic[0].qos = MQTT_QOS_1_AT_LEAST_ONCE;
+	subs.list = sub_topic;
 	subs.list_count = 1;
+	if (IS_ENABLED(CONFIG_PKZ_MODBUS_BRIDGE)) {
+		/* Commands to the Modbus units, as a gateway's adapter takes them. */
+		snprintf(adapter_cmd, sizeof(adapter_cmd), "%s+/cmd", adapter_prefix);
+		sub_topic[1] = sub_topic[0];
+		sub_topic[1].topic.utf8 = (const uint8_t *)adapter_cmd;
+		sub_topic[1].topic.size = strlen(adapter_cmd);
+		subs.list_count = 2;
+	}
 	subs.message_id = mid();
 	ret = mqtt_subscribe(&client, &subs);
 	if (ret < 0) {
@@ -302,6 +344,7 @@ int pkz_session_open(void)
 	int ret;
 
 	snprintf(topic_prefix, sizeof(topic_prefix), "parkeze/device/%s/", pkz_creds.eui);
+	snprintf(adapter_prefix, sizeof(adapter_prefix), "pulzr/a/dev-%s/d/", pkz_creds.eui);
 	LOG_INF("connecting to %s:%u",
 		CONFIG_PKZ_BROKER_ADDR_OVERRIDE[0] != '\0' ? CONFIG_PKZ_BROKER_ADDR_OVERRIDE
 							    : pkz_creds.host,
@@ -481,12 +524,13 @@ static void run_command(void)
 		return;
 	}
 	(void)publish_to(cmd_in.res_topic, pkz_msg_buf, pkz_writer_len(&w), false, cmd_in.corr,
-			 cmd_in.corr_len);
+			 cmd_in.corr_len, PKZ_CT_CBOR);
 }
 
 void pkz_session_service(void)
 {
-	static uint8_t rec[CONFIG_PKZ_MSG_BUF_SIZE];
+	/* One more for the NUL that ends an adapter record's topic. */
+	static uint8_t rec[CONFIG_PKZ_MSG_BUF_SIZE + 1];
 	enum pkz_rec_kind kind;
 	size_t len;
 	int ret;
@@ -503,7 +547,20 @@ void pkz_session_service(void)
 	if (ret < 0) {
 		return;
 	}
-	ret = pkz_publish(kind == PKZ_REC_EVENT ? "event" : "up", rec, len, false);
+	if (kind == PKZ_REC_ADAPTER) {
+		/* The topic's tail, a NUL, then the JSON message (modbus.c). */
+		size_t tail = strnlen((const char *)rec, len);
+		char t[TOPIC_MAX];
+
+		if (tail + 1 >= len || snprintf(t, sizeof(t), "%s%s", adapter_prefix, rec) >=
+					       sizeof(t)) {
+			pkz_store_ack();
+			return;
+		}
+		ret = publish_to(t, &rec[tail + 1], len - tail - 1, false, NULL, 0, PKZ_CT_JSON);
+	} else {
+		ret = pkz_publish(kind == PKZ_REC_EVENT ? "event" : "up", rec, len, false);
+	}
 	if (ret > 0) {
 		store_mid = ret;
 	}

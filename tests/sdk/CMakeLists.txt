@@ -16,6 +16,7 @@ target_sources(app PRIVATE
   src/test_http_auth.c
   src/test_tls.c
 )
+target_sources_ifdef(CONFIG_PKZ_MODBUS_BRIDGE app PRIVATE src/test_modbus.c)
 # The suites reach into the SDK's internals.
 target_include_directories(app PRIVATE ${ZEPHYR_PARKEZE_NET_ZEPHYR_MODULE_DIR}/src)
 zephyr_linker_sources(SECTIONS sections-rom.ld)

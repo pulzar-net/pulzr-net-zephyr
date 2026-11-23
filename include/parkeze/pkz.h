@@ -52,6 +52,11 @@ struct pkz_config {
 	const char *fw_version;
 	const struct pkz_ota_hooks *ota;
 	pkz_settings_cb_t settings_changed;
+	/**
+	 * CONFIG_PKZ_MODBUS_BRIDGE: the bridge's configuration (JSON) until
+	 * the network sends one with modbus.config. NULL for none.
+	 */
+	const char *modbus;
 };
 
 /**
@@ -148,6 +153,14 @@ int pkz_setting_str(const char *key, char *buf, size_t size);
 int pkz_setting_set_num(const char *key, double v);
 int pkz_setting_set_bool(const char *key, bool v);
 int pkz_setting_set_str(const char *key, const char *v);
+
+/**
+ * CONFIG_PKZ_MODBUS_BRIDGE: replace the bridge's configuration, as the
+ * modbus.config command does: checked, kept, and in force from the next poll.
+ *
+ * @retval -EINVAL the document is not a valid configuration
+ */
+int pkz_modbus_config(const char *json, size_t len);
 
 /**
  * Reboot into the staged image: from the install hook, or later from any

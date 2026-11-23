@@ -480,6 +480,9 @@ int pkz_init(const struct pkz_config *cfg)
 			NULL, NULL, NULL, CONFIG_PKZ_THREAD_PRIORITY, 0, K_NO_WAIT);
 	k_thread_name_set(&pkz_thread_data, "pkz");
 	pkz.started = true;
+#if defined(CONFIG_PKZ_MODBUS_BRIDGE)
+	pkz_mb_start();
+#endif
 
 	/* Bring every interface up; conn_mgr reports L4 when one has an address. */
 	(void)conn_mgr_all_if_up(true);

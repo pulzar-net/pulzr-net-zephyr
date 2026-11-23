@@ -1,0 +1,18 @@
+sample:
+  name: Parkeze Net Modbus bridge
+  description: The Modbus units on the device's own buses, reported to Pulzr as adapter dev-<EUI>
+common:
+  tags: parkeze modbus
+  harness: console
+  harness_config:
+    type: one_line
+    regex:
+      - "modbus: 1 buses, 1 units"
+tests:
+  sample.parkeze.modbus_bridge:
+    platform_allow:
+      - native_sim
+      - native_sim/native/64
+      - arduino_opta/stm32h747xx/m7
+    integration_platforms:
+      - native_sim/native/64

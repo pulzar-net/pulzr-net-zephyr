@@ -28,6 +28,9 @@ static const struct pkz_command_def builtin_defs[] = {
 	{ .name = "shell.exec", .remote = true },
 	{ .name = "tunnel.open", .remote = true },
 	{ .name = "tunnel.close", .remote = true },
+#if defined(CONFIG_PKZ_MODBUS_BRIDGE)
+	{ .name = "modbus.config", .remote = true },
+#endif
 };
 
 static bool switch_exempt(const char *name)

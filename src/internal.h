@@ -90,6 +90,8 @@ void pkz_events_drain(void);
 enum pkz_rec_kind {
 	PKZ_REC_UP = 1,
 	PKZ_REC_EVENT = 2,
+	/* Adapter v1 (the Modbus bridge): the topic after pulzr/a/dev-<EUI>/d/, a NUL, JSON. */
+	PKZ_REC_ADAPTER = 3,
 };
 
 int pkz_store_init(void);
@@ -142,6 +144,27 @@ int pkz_cfg_encode(struct pkz_writer *w);
 int pkz_cfg_members(struct pkz_writer *w);
 /* Apply settings.set's values atomically; @p bad lists refused keys. */
 int pkz_cfg_apply(const struct pkz_val *values, const char *by, char *bad, size_t bad_size);
+
+/* The Modbus bridge (modbus.c). */
+
+#if defined(CONFIG_PKZ_MODBUS_BRIDGE)
+struct pkz_mb_cmd {
+	char key[64];
+	uint16_t len;
+	uint8_t body[CONFIG_PKZ_MODBUS_CMD_MAX];
+};
+
+void pkz_mb_start(void);
+/* A command from pulzr/a/dev-<EUI>/d/<key>/cmd, for the bridge thread. */
+int pkz_mb_cmd_in(const struct pkz_mb_cmd *c);
+/* Check, keep and take a configuration; -EINVAL with @p err if it is not one. */
+int pkz_mb_configure(enum pkz_fmt fmt, const void *buf, size_t len, char *err, size_t err_size);
+/* One pass over the units that are due; when the next is. The thread's loop, for tests. */
+int64_t pkz_mb_poll(int64_t now);
+void pkz_mb_run_cmd(const struct pkz_mb_cmd *c);
+struct shell;
+void pkz_mb_shell(const struct shell *sh);
+#endif
 
 /* Credentials (creds.c). */
 

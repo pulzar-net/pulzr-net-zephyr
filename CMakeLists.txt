@@ -24,6 +24,7 @@ if(CONFIG_PARKEZE_NET)
     src/value.c
   )
   zephyr_library_sources_ifdef(CONFIG_PKZ_SHELL src/shell.c)
+  zephyr_library_sources_ifdef(CONFIG_PKZ_MODBUS_BRIDGE src/modbus.c)
   zephyr_linker_sources(SECTIONS src/commands.ld)
 
   if(CONFIG_PKZ_HTTPS_CA_FILE)

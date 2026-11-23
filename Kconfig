@@ -298,6 +298,69 @@ config PKZ_OTA_STACK_SIZE
 
 endmenu
 
+menuconfig PKZ_MODBUS_BRIDGE
+	bool "Modbus bridge"
+	select MODBUS
+	# 8N1 and the other non-standard framings most field devices use.
+	imply MODBUS_NONCOMPLIANT_SERIAL_MODE
+	help
+	  The device speaks for the Modbus units on its own buses as adapter
+	  dev-<EUI>, the way a PulzrOS gateway's pulzr-edge does: each unit is
+	  modbus:<EUI>.<bus>.<unit> on adapter protocol v1. What to poll is
+	  pulzr-edge's configuration with each unit's register map inline,
+	  kept in the settings subsystem and replaced with the modbus.config
+	  command. RTU buses are zephyr,modbus-serial nodes in the devicetree.
+
+if PKZ_MODBUS_BRIDGE
+
+config PKZ_MODBUS_TCP
+	bool "Modbus TCP buses"
+	default y
+	select MODBUS_RAW_ADU
+	help
+	  Modbus TCP through Zephyr's raw ADU interfaces: one
+	  MODBUS_NUMOF_RAW_ADU interface per TCP bus.
+
+config PKZ_MODBUS_BUSES_MAX
+	int "Most buses"
+	default 2
+
+config PKZ_MODBUS_UNITS_MAX
+	int "Most units, all buses together"
+	default 8
+
+config PKZ_MODBUS_FIELDS_MAX
+	int "Most register map fields, all units together"
+	default 64
+	help
+	  About 180 bytes each, twice: the table in force and the one a new
+	  configuration is checked in.
+
+config PKZ_MODBUS_CONFIG_MAX
+	int "Largest configuration document"
+	default 3072
+	help
+	  It arrives as a command's params, so it is also bounded by
+	  PKZ_CMD_MAX_SIZE, and is kept in one settings entry.
+
+config PKZ_MODBUS_CMD_MAX
+	int "Largest command to a unit"
+	default 512
+
+config PKZ_MODBUS_CMD_QUEUE
+	int "Commands to units waiting for the bus"
+	default 4
+
+config PKZ_MODBUS_STACK_SIZE
+	int "Stack of the bridge thread"
+	default 4096
+
+config PKZ_MODBUS_PRIORITY
+	int "Priority of the bridge thread"
+	default 8
+
+endif # PKZ_MODBUS_BRIDGE
+
 config PKZ_SHELL
 	bool "pkz shell commands"
 	depends on SHELL
@@ -341,6 +404,10 @@ config HTTP_SERVER_CAPTURE_HEADER_COUNT
 choice MQTT_VERSION_SUPPORT
 	default MQTT_VERSION_5_0 if PARKEZE_NET
 endchoice
+
+# A raw ADU interface per Modbus TCP bus.
+config MODBUS_NUMOF_RAW_ADU
+	default 2 if PKZ_MODBUS_TCP
 
 # The SDK's thread waits on an eventfd beside its socket; leave room for the
 # application's own (the HTTP server takes one).

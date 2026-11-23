@@ -7,3 +7,14 @@ tests:
       - mps2/an385
     integration_platforms:
       - native_sim/native/64
+  parkeze.sdk.modbus:
+    tags: parkeze modbus
+    extra_args:
+      - EXTRA_CONF_FILE=modbus.conf
+      - EXTRA_DTC_OVERLAY_FILE=modbus.overlay
+    platform_allow:
+      - native_sim
+      - native_sim/native/64
+      - mps2/an385
+    integration_platforms:
+      - native_sim/native/64

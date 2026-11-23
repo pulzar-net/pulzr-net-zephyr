@@ -27,6 +27,9 @@ static int cmd_status(const struct shell *sh, size_t argc, char **argv)
 	if (st.last_error != 0) {
 		shell_print(sh, "last error: %d", st.last_error);
 	}
+#if defined(CONFIG_PKZ_MODBUS_BRIDGE)
+	pkz_mb_shell(sh);
+#endif
 	return 0;
 }
 

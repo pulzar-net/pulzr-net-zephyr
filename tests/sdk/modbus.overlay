@@ -1,0 +1,27 @@
+/*
+ * The bridge's RTU loop: two emulated UARTs, the bridge's Modbus client on
+ * one, Zephyr's Modbus server on the other; the test carries the bytes across.
+ */
+/ {
+	mb_uart0: mb-uart-0 {
+		compatible = "zephyr,uart-emul";
+		status = "okay";
+		current-speed = <19200>;
+
+		mb0: modbus0 {
+			compatible = "zephyr,modbus-serial";
+			status = "okay";
+		};
+	};
+
+	mb_uart1: mb-uart-1 {
+		compatible = "zephyr,uart-emul";
+		status = "okay";
+		current-speed = <19200>;
+
+		mb1: modbus1 {
+			compatible = "zephyr,modbus-serial";
+			status = "okay";
+		};
+	};
+};

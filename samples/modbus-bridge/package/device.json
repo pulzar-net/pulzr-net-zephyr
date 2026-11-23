@@ -1,0 +1,7 @@
+{
+  "schema": 0,
+  "vendor": "parkeze-samples",
+  "model": "modbus-bridge",
+  "transport": "ip",
+  "fields": []
+}

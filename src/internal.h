@@ -185,6 +185,9 @@ extern struct pkz_creds pkz_creds;
 psa_key_id_t pkz_key_id(uint8_t slot);
 /* Generate the key in @p slot (replacing any) and write a PEM CSR for it. */
 int pkz_csr(uint8_t slot, char *pem, size_t size);
+/* The same, but keep the key already in @p slot if there is one: an
+ * announce shows the same key until it is adopted. */
+int pkz_csr_keep(uint8_t slot, char *pem, size_t size);
 int pkz_creds_save_enrollment(const char *eui, const char *cert, const char *ca, const char *host,
 			      uint16_t port, const char *akey);
 int pkz_creds_set_trial(const char *cert);
@@ -196,6 +199,11 @@ int pkz_creds_forget(void);
 int pkz_creds_tls(sec_tag_t *tag);
 int pkz_creds_https_tag(sec_tag_t *tag);
 psa_key_id_t pkz_creds_assertion_key(void);
+
+/* Announcing to the gateway while not enrolled (enroll.c). 0 once adopted
+ * (enrolled), else negative; @p retry_s says when to announce again. */
+int pkz_announce(uint32_t *retry_s);
+int pkz_announce_at(const char *host, uint16_t port, uint32_t *retry_s);
 
 /* HTTP(S) to the Parkeze Net host and firmware URLs (http.c). */
 
@@ -213,6 +221,9 @@ struct pkz_http {
 	int (*on_body)(void *user, const uint8_t *data, size_t len);
 	void *user;
 	int timeout_ms;
+	/* TLS without checking the server's certificate: the gateway's announce,
+	 * where only a CSR goes up and a certificate comes down. */
+	bool no_verify;
 	/* Out: the status code, and Content-Range's total if present. */
 	int status;
 	size_t total;

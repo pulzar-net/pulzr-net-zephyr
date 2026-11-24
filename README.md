@@ -15,6 +15,15 @@ device runs by and the package hash it reports as `state.package`.
   broker's CA chain and the assertion key go into the settings subsystem.
   The device is known by the default interface's MAC, the one a gateway's LAN
   sees, so an application with a second port sets the default first.
+- **Adoption**: with no code, while not enrolled, the device announces itself
+  to its default router: `POST https://<router>/api/announce` with its MAC,
+  a CSR, the hardware and the package hash, every 5 minutes or the router's
+  `retryAfter` (`CONFIG_PKZ_ANNOUNCE`, on by default). A PulzrOS gateway lists
+  it when the sender is that MAC on its LAN; an org admin adopts it in the
+  console, and the next announce is answered as enrollment is. The CSR's key
+  stays the same until then, so only that device can use the certificate.
+  The TLS checks no certificate: a CSR goes up and a certificate comes down.
+  A router that refuses or has no announce is asked again after an hour.
 - **The session**: MQTT 5 over TLS with the device certificate, the EUI as
   client id, the will, keepalive, and backoff across `conn_mgr` interface
   events.

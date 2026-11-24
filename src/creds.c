@@ -108,27 +108,12 @@ static int id_commit(void)
 
 SETTINGS_STATIC_HANDLER_DEFINE(pkz_id, "pkz/id", NULL, id_set, id_commit, NULL);
 
-int pkz_csr(uint8_t slot, char *pem, size_t size)
+/* The PEM CSR for the key already in @p id. */
+static int write_csr(psa_key_id_t id, char *pem, size_t size)
 {
-	psa_key_attributes_t attr = PSA_KEY_ATTRIBUTES_INIT;
-	psa_key_id_t id = pkz_key_id(slot);
 	mbedtls_x509write_csr csr;
 	mbedtls_pk_context pk;
-	psa_status_t st;
 	int ret;
-
-	(void)psa_destroy_key(id);
-	psa_set_key_id(&attr, id);
-	psa_set_key_lifetime(&attr, PSA_KEY_LIFETIME_PERSISTENT);
-	psa_set_key_type(&attr, PSA_KEY_TYPE_ECC_KEY_PAIR(PSA_ECC_FAMILY_SECP_R1));
-	psa_set_key_bits(&attr, 256);
-	psa_set_key_usage_flags(&attr, PSA_KEY_USAGE_SIGN_HASH | PSA_KEY_USAGE_SIGN_MESSAGE);
-	psa_set_key_algorithm(&attr, PSA_ALG_ECDSA(PSA_ALG_ANY_HASH));
-	st = psa_generate_key(&attr, &id);
-	if (st != PSA_SUCCESS) {
-		LOG_ERR("key generation: %d", st);
-		return -EIO;
-	}
 
 	mbedtls_pk_init(&pk);
 	mbedtls_x509write_csr_init(&csr);
@@ -149,6 +134,46 @@ int pkz_csr(uint8_t slot, char *pem, size_t size)
 		return -EIO;
 	}
 	return 0;
+}
+
+static int generate(psa_key_id_t id)
+{
+	psa_key_attributes_t attr = PSA_KEY_ATTRIBUTES_INIT;
+	psa_status_t st;
+
+	(void)psa_destroy_key(id);
+	psa_set_key_id(&attr, id);
+	psa_set_key_lifetime(&attr, PSA_KEY_LIFETIME_PERSISTENT);
+	psa_set_key_type(&attr, PSA_KEY_TYPE_ECC_KEY_PAIR(PSA_ECC_FAMILY_SECP_R1));
+	psa_set_key_bits(&attr, 256);
+	psa_set_key_usage_flags(&attr, PSA_KEY_USAGE_SIGN_HASH | PSA_KEY_USAGE_SIGN_MESSAGE);
+	psa_set_key_algorithm(&attr, PSA_ALG_ECDSA(PSA_ALG_ANY_HASH));
+	st = psa_generate_key(&attr, &id);
+	if (st != PSA_SUCCESS) {
+		LOG_ERR("key generation: %d", st);
+		return -EIO;
+	}
+	return 0;
+}
+
+int pkz_csr(uint8_t slot, char *pem, size_t size)
+{
+	int ret = generate(pkz_key_id(slot));
+
+	return ret ?: write_csr(pkz_key_id(slot), pem, size);
+}
+
+int pkz_csr_keep(uint8_t slot, char *pem, size_t size)
+{
+	psa_key_attributes_t attr = PSA_KEY_ATTRIBUTES_INIT;
+	psa_key_id_t id = pkz_key_id(slot);
+	int ret = 0;
+
+	if (psa_get_key_attributes(id, &attr) != PSA_SUCCESS) {
+		ret = generate(id);
+	}
+	psa_reset_key_attributes(&attr);
+	return ret ?: write_csr(id, pem, size);
 }
 
 static int save_str(const char *key, const char *val)

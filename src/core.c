@@ -54,6 +54,7 @@ static struct {
 	int64_t sntp_due;
 	int64_t next_try;
 	uint32_t backoff_s;
+	int64_t announce_due;
 } pkz = {
 	.efd = -1,
 	.remote = true,
@@ -360,6 +361,7 @@ static void pkz_main(void *a, void *b, void *c)
 			}
 			pkz.next_try = now;
 			pkz.backoff_s = 0;
+			pkz.announce_due = now;
 		}
 		if (flags & BIT(PKZ_F_ENROLLED)) {
 			pkz.next_try = now;
@@ -373,6 +375,15 @@ static void pkz_main(void *a, void *b, void *c)
 		sntp_tick(now);
 		pkz_events_drain();
 		readings_tick(now);
+
+		if (IS_ENABLED(CONFIG_PKZ_ANNOUNCE) && !pkz_creds.enrolled && pkz.net_up &&
+		    now >= pkz.announce_due) {
+			uint32_t retry_s;
+
+			/* adopted: enrolled now, and PKZ_F_ENROLLED connects it */
+			(void)pkz_announce(&retry_s);
+			pkz.announce_due = k_uptime_get() + retry_s * 1000LL;
+		}
 
 		if (!pkz_session_up() && pkz_creds.enrolled && pkz.net_up && now >= pkz.next_try) {
 			ret = pkz_session_open();
@@ -415,6 +426,8 @@ static void pkz_main(void *a, void *b, void *c)
 			wake = MIN(wake, pkz.state_due);
 		} else if (pkz_creds.enrolled && pkz.net_up) {
 			wake = MIN(wake, pkz.next_try);
+		} else if (IS_ENABLED(CONFIG_PKZ_ANNOUNCE) && pkz.net_up) {
+			wake = MIN(wake, pkz.announce_due);
 		}
 		if (CONFIG_PKZ_SNTP_SERVER[0] != '\0' && pkz.net_up) {
 			wake = MIN(wake, pkz.sntp_due);

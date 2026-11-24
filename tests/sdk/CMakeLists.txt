@@ -15,6 +15,7 @@ target_sources(app PRIVATE
   src/test_creds.c
   src/test_http_auth.c
   src/test_tls.c
+  src/test_announce.c
 )
 target_sources_ifdef(CONFIG_PKZ_MODBUS_BRIDGE app PRIVATE src/test_modbus.c)
 # The suites reach into the SDK's internals.

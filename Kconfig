@@ -100,6 +100,32 @@ config PKZ_NET_TLS
 	  Turn off only for the local development stack, which serves
 	  enrollment over plain HTTP.
 
+config PKZ_ANNOUNCE
+	bool "Announce to the gateway until adopted"
+	default y
+	depends on NET_IPV4
+	help
+	  While not enrolled, POST a CSR, the MAC, the hardware and the
+	  package hash to https://<the default router>/api/announce. A
+	  PulzrOS gateway checks the sender is that MAC on its LAN and lists
+	  it in the console; once an org admin adopts it, the next announce
+	  is answered as enrollment is. Its TLS checks no certificate:
+	  nothing secret goes either way, a CSR up and a certificate down.
+	  The key stays the same until adopted. Off: enrollment only by code.
+
+config PKZ_ANNOUNCE_SECONDS
+	int "Announce every"
+	default 300
+	depends on PKZ_ANNOUNCE
+	help
+	  Unless the gateway says otherwise (retryAfter). One that refuses
+	  or has no announce is asked again after an hour.
+
+config PKZ_ANNOUNCE_PORT
+	int "Gateway announce port"
+	default 443
+	depends on PKZ_ANNOUNCE
+
 config PKZ_HTTPS_CA_FILE
 	string "PEM roots that verify the Parkeze Net host"
 	default ""

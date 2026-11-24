@@ -18,7 +18,7 @@
 
 LOG_MODULE_DECLARE(pkz, CONFIG_PKZ_LOG_LEVEL);
 
-static int connect_to(const char *host, uint16_t port, bool tls)
+static int connect_to(const char *host, uint16_t port, bool tls, bool no_verify)
 {
 	struct zsock_addrinfo hints = {
 		.ai_family = NET_AF_UNSPEC,
@@ -45,12 +45,16 @@ static int connect_to(const char *host, uint16_t port, bool tls)
 		}
 		if (tls) {
 			sec_tag_t tag;
+			int none = ZSOCK_TLS_PEER_VERIFY_NONE;
 
 			ret = pkz_creds_https_tag(&tag);
 			ret = ret ?: zsock_setsockopt(sock, ZSOCK_SOL_TLS, ZSOCK_TLS_SEC_TAG_LIST, &tag,
 						      sizeof(tag));
-			ret = ret ?: zsock_setsockopt(sock, ZSOCK_SOL_TLS, ZSOCK_TLS_HOSTNAME, host,
-						      strlen(host) + 1);
+			ret = ret ?: (no_verify ? zsock_setsockopt(sock, ZSOCK_SOL_TLS,
+								   ZSOCK_TLS_PEER_VERIFY, &none,
+								   sizeof(none))
+					      : zsock_setsockopt(sock, ZSOCK_SOL_TLS, ZSOCK_TLS_HOSTNAME,
+								 host, strlen(host) + 1));
 			if (ret < 0) {
 				zsock_close(sock);
 				sock = -EIO;
@@ -91,7 +95,7 @@ int pkz_http_do(struct pkz_http *r)
 	char portstr[6];
 	int sock, ret;
 
-	sock = connect_to(r->host, r->port, r->tls);
+	sock = connect_to(r->host, r->port, r->tls, r->no_verify);
 	if (sock < 0) {
 		return sock;
 	}

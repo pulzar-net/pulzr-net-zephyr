@@ -260,7 +260,7 @@ answered; `progress` in the request is called for each address.
 |---|---|---|
 | Read | 0 | `regs` hold the two registers |
 | Exception | > 0, the Modbus code | a unit is there and refused that read |
-| Garbled | `-EIO` | a reply with a bad CRC, or another unit's frame: two units on one address, or noise |
+| Garbled | `-EIO` | a reply with a bad CRC, too short or long, with a wrong byte count, or another unit's frame: two units on one address, noise, or A and B swapped; the scan goes on |
 | Silent | (counted in `timeouts`) | |
 
 `pkz_modbus_probe()` is the same read of one address, from the caller's thread.

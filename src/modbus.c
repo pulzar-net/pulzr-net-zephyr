@@ -1403,19 +1403,25 @@ bool pkz_mb_scan_step(void)
 		}
 		req.iface = iface;
 		ret = pkz_modbus_probe(iface, h.unit, req.function, req.address, h.regs);
+		/* Anything else Zephyr's client says of a reply (-EMSGSIZE too short or
+		 * long, -EINVAL a wrong byte count) is a garbled reply too, as noise or
+		 * A and B swapped make them: the scan goes on. */
+		if (ret < 0 && ret != -ETIMEDOUT && ret != -ENODEV) {
+			ret = -EIO;
+		}
 		h.err = (int8_t)CLAMP(ret, -128, 127);
 
 		k_mutex_lock(&scan_mtx, K_FOREVER);
 		if (ret == -ETIMEDOUT) {
 			scan.timeouts++;
-		} else if (ret >= 0 || ret == -EIO) {
+		} else if (ret != -ENODEV) {
 			if (scan.n_hits < ARRAY_SIZE(scan.hits)) {
 				scan.hits[scan.n_hits++] = h;
 			} else {
 				scan.dropped++;
 			}
 		} else {
-			/* the interface itself failed: no point asking the rest */
+			/* the interface itself is gone: no point asking the rest */
 			LOG_ERR("modbus: scan of %s stopped at %u: %d", iface, h.unit, ret);
 			scan.last = h.unit;
 		}

@@ -108,6 +108,24 @@ static void wire(const struct device *dev, size_t size, void *peer)
 	}
 }
 
+/* A line that cuts the unit's replies to their first bytes: a frame too short. */
+static size_t cut_left;
+
+static void wire_cut(const struct device *dev, size_t size, void *peer)
+{
+	uint8_t buf[64];
+	uint32_t n;
+
+	while ((n = uart_emul_get_tx_data(dev, buf, sizeof(buf))) > 0) {
+		uint32_t keep = MIN(n, cut_left);
+
+		if (keep > 0) {
+			uart_emul_put_rx_data(peer, buf, keep);
+			cut_left -= keep;
+		}
+	}
+}
+
 /* Modbus TCP: a loopback listener hands each request to a raw ADU server. */
 static int tcp_conn = -1;
 static int raw_server;
@@ -455,6 +473,22 @@ ZTEST(sdk, test_modbus_bridge)
 	pkz_modbus_scan_status(&st);
 	zassert_equal(st.hits[0].err, MODBUS_EXC_ILLEGAL_DATA_ADDR);
 	sreq.address = 0;
+	/* A reply cut short (-EMSGSIZE from Zephyr's client) is garbled, and the scan
+	 * asks the rest: it used to stop there, as if the interface had failed. */
+	sreq.first = 15;
+	sreq.last = 18;
+	cut_left = 3;
+	uart_emul_callback_tx_data_ready_set(uart1, wire_cut, (void *)uart0);
+	zassert_ok(pkz_modbus_scan(&sreq));
+	while (pkz_mb_scan_step()) {
+	}
+	uart_emul_callback_tx_data_ready_set(uart1, wire, (void *)uart0);
+	pkz_modbus_scan_status(&st);
+	zassert_equal(st.n_hits, 1);
+	zassert_equal(st.hits[0].unit, UNIT);
+	zassert_equal(st.hits[0].err, -EIO, "%d", st.hits[0].err);
+	zassert_equal(st.timeouts, 3, "%u", st.timeouts);
+	zassert_equal(st.last, 18);
 	sreq.first = 0;
 	zassert_equal(pkz_modbus_scan(&sreq), -EINVAL);
 	sreq.iface = "modbus9";

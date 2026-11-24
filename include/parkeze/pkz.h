@@ -175,7 +175,8 @@ int pkz_modbus_config(const char *json, size_t len);
 struct pkz_modbus_hit {
 	uint8_t unit;
 	/** 0: read, regs hold the registers; > 0: the unit's Modbus exception code (it is
-	 *  there and said no); -EIO: a garbled reply (bad CRC, or another unit's frame) */
+	 *  there and said no); -EIO: a garbled reply (bad CRC, too short or long, a
+	 *  wrong byte count, or another unit's frame) */
 	int8_t err;
 	uint16_t regs[2];
 };

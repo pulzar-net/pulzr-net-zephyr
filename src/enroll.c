@@ -244,9 +244,21 @@ int pkz_enroll(const char *code)
 	hw_of(&req.hw, &id);
 	ret = json_obj_encode_buf(req_descr, ARRAY_SIZE(req_descr) - (id.have_mac ? 0 : 1), &req,
 				  req_json, sizeof(req_json));
-	ret = ret ?: post(&h, &body, &doc);
+	if (ret < 0) {
+		goto out;
+	}
+	ret = post(&h, &body, &doc);
 	if (ret == -EBADMSG) {
 		LOG_ERR("enrollment answer: HTTP %d, not JSON", h.status);
+	}
+	if (ret < 0 && h.status == 0) {
+		/* No answer at all (DNS, route, TLS, a timeout): not the code's
+		 * fault, and not to be read as an expired one (410). The cause
+		 * stays in pkz_status_get()'s last_error. */
+		pkz_note_error(ret);
+		ret = -ENOTCONN;
+		k_mutex_unlock(&enroll_mtx);
+		return ret;
 	}
 	if (ret < 0) {
 		goto out;

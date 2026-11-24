@@ -187,3 +187,17 @@ ZTEST(sdk, test_announce)
 	zsock_close(listen_fd);
 	zassert_ok(pkz_creds_forget());
 }
+
+/* No answer from Pulzr Net is not an expired code: the UI tells them apart. */
+ZTEST(sdk, test_enroll_no_answer)
+{
+	struct pkz_status st;
+
+	zassert_ok(psa_crypto_init());
+	(void)pkz_creds_forget();
+	zassert_equal(pkz_enroll("PZ-TEST-CODE"), -ENOTCONN);
+	pkz_status_get(&st);
+	zassert_true(st.last_error < 0 && st.last_error != -ENOTCONN, "cause kept: %d",
+		     st.last_error);
+	(void)psa_destroy_key(pkz_key_id(0));
+}

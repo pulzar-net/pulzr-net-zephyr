@@ -84,6 +84,8 @@ int pkz_init(const struct pkz_config *cfg);
  * @retval -ENOENT unknown or used code (404)
  * @retval -EEXIST the EUI belongs to another org (409)
  * @retval -ETIMEDOUT the code expired (410)
+ * @retval -ENOTCONN the network did not answer (DNS, no route, TLS, a
+ *         timeout); the cause is pkz_status_get()'s last_error
  */
 int pkz_enroll(const char *code);
 

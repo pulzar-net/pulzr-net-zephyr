@@ -99,8 +99,19 @@ static int id_set(const char *name, size_t len, settings_read_cb read_cb, void *
 	return -ENOENT;
 }
 
+/*
+ * The broker's old name, which an enrollment before it moved stored: the same
+ * broker, whose certificate names both. Mapped whenever the identity is
+ * loaded rather than rewritten in flash, so a device needs no new enrollment.
+ */
+#define OLD_BROKER "mqtt.parkeze.com"
+#define NEW_BROKER "mqtt.pulzr.net"
+
 static int id_commit(void)
 {
+	if (strcmp(pkz_creds.host, OLD_BROKER) == 0) {
+		strcpy(pkz_creds.host, NEW_BROKER);
+	}
 	pkz_creds.enrolled = pkz_creds.eui[0] != '\0' && cert[0] != '\0' && ca[0] != '\0' &&
 			     pkz_creds.host[0] != '\0';
 	return 0;

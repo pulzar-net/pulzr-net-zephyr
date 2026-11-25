@@ -84,8 +84,8 @@ source "subsys/logging/Kconfig.template.log_config"
 menu "Network"
 
 config PKZ_NET_HOST
-	string "Parkeze Net host"
-	default "net.parkeze.com"
+	string "Pulzr Net host"
+	default "app.pulzr.net"
 	help
 	  Where enrollment is posted. Firmware offers name this host too.
 

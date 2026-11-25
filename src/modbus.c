@@ -1274,6 +1274,198 @@ int64_t pkz_mb_poll(int64_t now)
 	return next;
 }
 
+/* ------------------------------------------------------------ the application's own units */
+
+/*
+ * Units the application polls itself (pkz_modbus_own): reported as state with
+ * host_polled, for Pulzr to list under the device, never to add. The
+ * application says how each read went (pkz_modbus_heard), from its thread; the
+ * bridge's thread reports, as it owns the message buffer.
+ */
+#define OWN_TEXT 32
+#define OWN_OFFLINE_AFTER 3
+#define OWN_EVERY_MS (10 * 60 * 1000)
+
+struct mb_own {
+	char iface[24];
+	char name[OWN_TEXT + 1];
+	char model[OWN_TEXT + 1];
+	uint8_t unit;
+	uint8_t misses;
+	int8_t online; /* -1 until the application says */
+	int8_t said;   /* what was reported last; -2 nothing yet */
+	int64_t heard; /* wall ms of its last answer; 0 none */
+	int64_t said_at;
+};
+
+static struct mb_own own[CONFIG_PKZ_MODBUS_OWN_MAX], own_prev[CONFIG_PKZ_MODBUS_OWN_MAX];
+static uint8_t n_own;
+static K_MUTEX_DEFINE(own_mtx);
+
+static struct mb_own *own_find(struct mb_own *list, int n, const char *iface, uint8_t unit)
+{
+	for (int i = 0; i < n; i++) {
+		if (list[i].unit == unit && strcmp(list[i].iface, iface) == 0) {
+			return &list[i];
+		}
+	}
+	return NULL;
+}
+
+/* The bus a key names for @p unit on an RTU interface: the configured bus on it,
+ * else the interface's name; NULL when that is no bus id. *polled: the
+ * configuration polls the unit there. */
+static const char *iface_bus(const char *name, uint8_t unit, bool *polled)
+{
+	const char *bus = name;
+	int iface = modbus_iface_get_by_name(name);
+
+	*polled = false;
+	for (int i = 0; i < tab.n_buses; i++) {
+		if (!tab.buses[i].tcp && tab.buses[i].iface == iface) {
+			bus = tab.buses[i].id;
+			for (int j = 0; j < tab.n_units; j++) {
+				*polled = *polled || (tab.units[j].bus == i && tab.units[j].id == unit);
+			}
+		}
+	}
+	/* A bus in a key is a-z, 0-9 and -: an interface's name usually is. */
+	for (const char *c = bus; *c != '\0'; c++) {
+		if (!((*c >= 'a' && *c <= 'z') || (*c >= '0' && *c <= '9') || *c == '-')) {
+			LOG_WRN("modbus: %s is no bus id for a key; unit %u not reported", bus, unit);
+			return NULL;
+		}
+	}
+	return bus;
+}
+
+int pkz_modbus_own(const struct pkz_modbus_own *units, size_t n)
+{
+	if (n > ARRAY_SIZE(own) || (n > 0 && units == NULL)) {
+		return -EINVAL;
+	}
+	for (size_t i = 0; i < n; i++) {
+		if (units[i].iface == NULL || strlen(units[i].iface) >= sizeof(own[0].iface) ||
+		    units[i].unit < 1 || units[i].unit > 247 || units[i].name == NULL) {
+			return -EINVAL;
+		}
+	}
+	k_mutex_lock(&own_mtx, K_FOREVER);
+	memcpy(own_prev, own, sizeof(own));
+	for (size_t i = 0; i < n; i++) {
+		struct mb_own *was = own_find(own_prev, n_own, units[i].iface, units[i].unit);
+		struct mb_own *e = &own[i];
+
+		/* A unit declared again keeps what it was last heard as. */
+		if (was != NULL) {
+			*e = *was;
+		} else {
+			memset(e, 0, sizeof(*e));
+			e->online = -1;
+			strcpy(e->iface, units[i].iface);
+			e->unit = units[i].unit;
+		}
+		strncpy(e->name, units[i].name, OWN_TEXT);
+		e->name[OWN_TEXT] = '\0';
+		strncpy(e->model, units[i].model != NULL ? units[i].model : "", OWN_TEXT);
+		e->model[OWN_TEXT] = '\0';
+		e->said = -2; /* said again, with its name as it is now */
+	}
+	n_own = n;
+	k_mutex_unlock(&own_mtx);
+	k_sem_give(&wake);
+	return 0;
+}
+
+void pkz_modbus_heard(const char *iface, uint8_t unit, bool answered)
+{
+	bool changed = false;
+
+	k_mutex_lock(&own_mtx, K_FOREVER);
+	struct mb_own *e = iface != NULL ? own_find(own, n_own, iface, unit) : NULL;
+
+	if (e != NULL && answered) {
+		e->misses = 0;
+		e->heard = pkz_time_ok() ? pkz_now_ms() : e->heard;
+		changed = e->online != 1;
+		e->online = 1;
+	} else if (e != NULL && e->misses < UINT8_MAX && ++e->misses >= OWN_OFFLINE_AFTER &&
+		   e->online != 0) {
+		e->online = 0;
+		changed = true;
+	}
+	k_mutex_unlock(&own_mtx);
+	if (changed) {
+		k_sem_give(&wake);
+	}
+}
+
+static void own_report(const struct mb_own *e)
+{
+	bool polled;
+	const char *bus = iface_bus(e->iface, e->unit, &polled);
+	char key[64];
+
+	if (bus == NULL) {
+		return;
+	}
+	snprintk(key, sizeof(key), "modbus:%s.%s.%u", pkz_creds.eui, bus, e->unit);
+	body_start();
+	put("\"host_polled\":true,\"name\":");
+	put_str(e->name, OWN_TEXT);
+	if (e->model[0] != '\0') {
+		put(",\"model\":");
+		put_str(e->model, OWN_TEXT);
+	}
+	if (e->online >= 0) {
+		put(",\"online\":%s", e->online ? "true" : "false");
+	}
+	if (e->heard > 0) {
+		put(",\"last_heard\":");
+		put_ts(e->heard);
+	}
+	put("}");
+	emit(key, "state");
+}
+
+/* Each own unit whose answer changed, or that was not said for OWN_EVERY_MS. */
+void pkz_mb_own_step(int64_t now)
+{
+	if (!pkz_creds.enrolled || !pkz_time_ok()) {
+		return;
+	}
+	for (int i = 0;; i++) {
+		struct mb_own e;
+		bool due;
+
+		k_mutex_lock(&own_mtx, K_FOREVER);
+		if (i >= n_own) {
+			k_mutex_unlock(&own_mtx);
+			return;
+		}
+		due = own[i].said != own[i].online || now - own[i].said_at >= OWN_EVERY_MS;
+		if (due) {
+			own[i].said = own[i].online;
+			own[i].said_at = now;
+			e = own[i];
+		}
+		k_mutex_unlock(&own_mtx);
+		if (due) {
+			own_report(&e);
+		}
+	}
+}
+
+static bool own_has(const char *iface, uint8_t unit)
+{
+	bool has;
+
+	k_mutex_lock(&own_mtx, K_FOREVER);
+	has = own_find(own, n_own, iface, unit) != NULL;
+	k_mutex_unlock(&own_mtx);
+	return has;
+}
+
 /* ------------------------------------------------------------ scanning */
 
 /*
@@ -1343,30 +1535,17 @@ void pkz_modbus_scan_status(struct pkz_modbus_scan *out)
 /* Pulzr learns of a unit nobody polls from its first message: this one. */
 static void report_found(const struct pkz_modbus_scan_req *req, const struct pkz_modbus_hit *h)
 {
-	const char *bus = req->iface;
-	int iface = modbus_iface_get_by_name(req->iface);
+	bool polled;
+	const char *bus;
 	char key[64];
 
 	if (!pkz_creds.enrolled || !pkz_time_ok()) {
 		return;
 	}
-	for (int i = 0; i < tab.n_buses; i++) {
-		if (!tab.buses[i].tcp && tab.buses[i].iface == iface) {
-			bus = tab.buses[i].id;
-			for (int j = 0; j < tab.n_units; j++) {
-				if (tab.units[j].bus == i && tab.units[j].id == h->unit) {
-					return; /* polled already, and reported as such */
-				}
-			}
-		}
-	}
-	/* A bus in a key is a-z, 0-9 and -: an interface's name usually is. */
-	for (const char *c = bus; *c != '\0'; c++) {
-		if (!((*c >= 'a' && *c <= 'z') || (*c >= '0' && *c <= '9') || *c == '-')) {
-			LOG_WRN("modbus: %s is no bus id for a key; unit %u not reported", bus,
-				h->unit);
-			return;
-		}
+	/* Polled already, by the bridge or the application, and reported as such. */
+	bus = iface_bus(req->iface, h->unit, &polled);
+	if (bus == NULL || polled || own_has(req->iface, h->unit)) {
+		return;
 	}
 	snprintk(key, sizeof(key), "modbus:%s.%s.%u", pkz_creds.eui, bus, h->unit);
 	body_start();
@@ -1802,6 +1981,7 @@ static void mb_main(void *a, void *b, void *c)
 			pkz_mb_run_cmd(&cmd);
 		}
 		next = pkz_mb_poll(k_uptime_get());
+		pkz_mb_own_step(k_uptime_get());
 		/* A scan goes on between polls, without waiting. */
 		if (pkz_mb_scan_step()) {
 			next = k_uptime_get();
@@ -1844,5 +2024,12 @@ void pkz_mb_shell(const struct shell *sh)
 			    u->online < 0 ? "not polled" : u->online ? "online" : "offline",
 			    u->model);
 	}
+	k_mutex_lock(&own_mtx, K_FOREVER);
+	for (int i = 0; i < n_own; i++) {
+		shell_print(sh, "  %s.%u %s (%s, the application's)", own[i].iface, own[i].unit,
+			    own[i].name, own[i].online < 0 ? "not heard" :
+			    own[i].online ? "online" : "offline");
+	}
+	k_mutex_unlock(&own_mtx);
 }
 #endif

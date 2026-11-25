@@ -163,6 +163,8 @@ int pkz_mb_configure(enum pkz_fmt fmt, const void *buf, size_t len, char *err, s
 int64_t pkz_mb_poll(int64_t now);
 /* A few addresses of a running scan; true while it has more. The thread's loop, for tests. */
 bool pkz_mb_scan_step(void);
+/* Report the application's own units that are due (pkz_modbus_own). */
+void pkz_mb_own_step(int64_t now);
 void pkz_mb_run_cmd(const struct pkz_mb_cmd *c);
 struct shell;
 void pkz_mb_shell(const struct shell *sh);

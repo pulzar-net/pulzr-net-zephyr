@@ -550,6 +550,38 @@ ZTEST(sdk, test_modbus_bridge)
 	EXPECT("modbus:" EUI ".modbus0.17/state", "{\"v\":1,\"online\":true,\"last_heard\":17930",
 	       "\"diag\":{\"scan\":{\"function\":3,\"address\":0,\"regs\":[80,0]}}}");
 	zassert_false(next(), "%s %s", tail, msg);
+
+	/* A unit the application polls itself: said with host_polled when its
+	 * answer changes and every 10 minutes, and no scan reports it. */
+	const struct pkz_modbus_own probes[] = {
+		{ .iface = "modbus0", .unit = UNIT, .name = "High \"air\"", .model = "SEN0438" },
+	};
+	const struct pkz_modbus_own bad[] = { { .iface = "modbus0", .unit = 0, .name = "x" } };
+
+	zassert_equal(pkz_modbus_own(bad, 1), -EINVAL);
+	zassert_ok(pkz_modbus_own(probes, ARRAY_SIZE(probes)));
+	pkz_mb_own_step(k_uptime_get());
+	EXPECT("modbus:" EUI ".modbus0.17/state",
+	       "{\"v\":1,\"host_polled\":true,\"name\":\"High \\\"air\\\"\",\"model\":\"SEN0438\"}");
+	pkz_modbus_heard("modbus0", UNIT, true);
+	pkz_modbus_heard("modbus0", 99, true); /* not one of its own: nothing */
+	pkz_mb_own_step(k_uptime_get());
+	EXPECT("modbus:" EUI ".modbus0.17/state", "\"online\":true,\"last_heard\":17930");
+	pkz_mb_own_step(k_uptime_get());
+	pkz_modbus_heard("modbus0", UNIT, false);
+	pkz_modbus_heard("modbus0", UNIT, false);
+	pkz_mb_own_step(k_uptime_get());
+	zassert_false(next(), "%s %s", tail, msg);
+	pkz_modbus_heard("modbus0", UNIT, false);
+	pkz_mb_own_step(k_uptime_get());
+	EXPECT("modbus:" EUI ".modbus0.17/state", "\"online\":false,\"last_heard\":17930");
+	pkz_mb_own_step(k_uptime_get() + 10 * 60 * 1000);
+	EXPECT("modbus:" EUI ".modbus0.17/state", "\"online\":false");
+	zassert_ok(pkz_modbus_scan(&sreq));
+	while (pkz_mb_scan_step()) {
+	}
+	zassert_false(next(), "%s %s", tail, msg);
+	zassert_ok(pkz_modbus_own(NULL, 0));
 	zassert_ok(modbus_disable(modbus_iface_get_by_name("modbus1")));
 
 	/* Leave the other suites a device as they found it. */

@@ -242,6 +242,7 @@ device for a gateway.
 | Kind | When | Body |
 |---|---|---|
 | `state` | the unit starts answering, or misses `offline_after` polls | `{"v":1,"online":true,"last_heard":1793051880.0,"package":"<model>"}`; offline without `last_heard` |
+| `state` (the application's own) | declared, its answer changes, and every 10 minutes | `{"v":1,"host_polled":true,"name":"High probe","model":"SEN0438","online":true,"last_heard":1793051880.0}`; no `online` until the application says how a read went. See below |
 | `up` | a field moved past its deadband, or its heartbeat is due | `{"v":1,"seq":4,"r":[{"ts":…,"v":{"power":1234.5}}],"link":{"modbus":{"function":4,"address":0,"count":4,"latency_ms":40}}}` |
 | `settings` | after a write | `{"v":1,"values":{"report_period":60},"by":"<command id>"}` |
 | `cmd/res` | answers to `…/<key>/cmd` | `queued`, `sent`, `delivered`, then `ok` with `data` (what was written); or `refused` (`invalid`, `unknown`, `local_only`) or `failed` (`expired`, `undeliverable`, `error`) with `detail` |
@@ -253,6 +254,33 @@ only fields the map marks `writable`, every value checked before the first
 write. There is no discovery message: Pulzr learns of a unit from its first
 `state` or `up`, as from pulzr-edge, and lists it under the device until
 someone adds it. `pkz status` lists the units and whether each answers.
+
+### The application's own units
+
+Units the application polls itself, and whose readings it reports as its own
+fields (a controller's probes), still belong on the device's **Bus Devices**
+in Pulzr. Declare them, and say how each read went:
+
+```c
+static const struct pkz_modbus_own probes[] = {
+	{ .iface = "modbus0", .unit = 6, .name = "High probe", .model = "SEN0438" },
+	{ .iface = "modbus0", .unit = 1, .name = "Low probe", .model = "SEN0438" },
+};
+
+pkz_modbus_own(probes, ARRAY_SIZE(probes));   /* copied; call again when one moves */
+...
+pkz_modbus_heard("modbus0", 6, err == 0);     /* after each read, any thread */
+```
+
+Each goes as `state` with `"host_polled":true` on `modbus:<EUI>.<bus>.<unit>`
+(`<bus>` as a scan's: the configured RTU bus on that interface, else its
+name): when declared, when it starts or stops answering (offline after 3
+unanswered reads in a row), and every 10 minutes. Pulzr lists it on the
+device's Bus Devices as the device's own, with its name, address, bus and
+whether it answers; never under **Found**, never to add, and it keeps no
+readings for it. One the device stops declaring drops off the list within an
+hour. The bridge sends no `up` for them, and a scan does not report them.
+`CONFIG_PKZ_MODBUS_OWN_MAX` (8) caps the list, about 100 bytes each.
 
 ### Scanning a bus
 
@@ -277,7 +305,7 @@ answered; `progress` in the request is called for each address.
 each answer as it comes.
 
 A unit that answers (read or exception) and that no bus of the configuration
-polls is reported once as `state`, `{"v":1,"online":true,"last_heard":…,
+polls, and that the application has not declared as its own, is reported once as `state`, `{"v":1,"online":true,"last_heard":…,
 "diag":{"scan":{"function":3,"address":0,"regs":[662,214]}}}` (or
 `"exception":2`), on `modbus:<EUI>.<bus>.<unit>`: the configured RTU bus on
 that interface, else the interface's own name (`modbus0`). Pulzr lists it

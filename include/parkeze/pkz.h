@@ -240,6 +240,36 @@ int pkz_modbus_scan(const struct pkz_modbus_scan_req *req);
 
 /** CONFIG_PKZ_MODBUS_BRIDGE: the running scan, or the last one's results. */
 void pkz_modbus_scan_status(struct pkz_modbus_scan *out);
+
+/** A unit the application polls itself, and reports the readings of as its own fields. */
+struct pkz_modbus_own {
+	/** The zephyr,modbus-serial interface it is on (node name, e.g. "modbus0"). */
+	const char *iface;
+	uint8_t unit; /**< its address, 1-247 */
+	/** What the application calls it ("High air"); at most 32 characters kept. */
+	const char *name;
+	/** Its model, or NULL; at most 32 characters kept. */
+	const char *model;
+};
+
+/**
+ * CONFIG_PKZ_MODBUS_BRIDGE: the units the application polls itself, replacing
+ * the last list (copied; call it again when one moves or is unfitted). Each is
+ * reported to Pulzr as `state` on modbus:<EUI>.<bus>.<unit> with
+ * "host_polled":true, its name and model, and whether it answers (from
+ * pkz_modbus_heard()): when that changes, and every 10 minutes. Pulzr lists
+ * them on the device's Bus Devices as its own, never to be added, and keeps no
+ * readings for them. <bus> is as a scan's. A scan does not report them.
+ *
+ * @retval -EINVAL more than CONFIG_PKZ_MODBUS_OWN_MAX, or a bad address or interface name
+ */
+int pkz_modbus_own(const struct pkz_modbus_own *units, size_t n);
+
+/**
+ * CONFIG_PKZ_MODBUS_BRIDGE: how the application's last read of one of its own
+ * units went. Offline after 3 unanswered in a row. Any thread; cheap.
+ */
+void pkz_modbus_heard(const char *iface, uint8_t unit, bool answered);
 #endif /* CONFIG_PKZ_MODBUS_BRIDGE */
 
 /**

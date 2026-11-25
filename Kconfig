@@ -385,6 +385,12 @@ config PKZ_MODBUS_SCAN_STEP
 	int "Addresses a scan asks between two of the bridge's polls"
 	default 8
 
+config PKZ_MODBUS_OWN_MAX
+	int "Units the application polls itself, listed under the device (pkz_modbus_own)"
+	default 8
+	help
+	  About 100 bytes each.
+
 config PKZ_MODBUS_STACK_SIZE
 	int "Stack of the bridge thread"
 	default 4096

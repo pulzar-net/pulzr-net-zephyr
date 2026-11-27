@@ -219,7 +219,14 @@ config PKZ_ENTRY_COALESCE_MS
 
 config PKZ_BATCH_SECONDS
 	int "Close an up batch after this long"
-	default 15
+	default 60
+	help
+	  Each batch is one publish, and each publish costs some 280 bytes of
+	  TCP, TLS and MQTT (the PUBLISH's topic and properties, its PUBACK,
+	  both ACKs) whatever it carries: at 15 s that was 1.6 MB a day before
+	  a single reading, most of what an Opta behind a gateway used. Readings
+	  keep their own timestamps, so a longer batch is later, never coarser.
+	  Lower it for a device whose readings people watch live.
 
 config PKZ_BATCH_MAX_ENTRIES
 	int "Entries per up batch"

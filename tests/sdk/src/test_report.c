@@ -97,11 +97,34 @@ ZTEST(sdk, test_heartbeat)
 
 	/* A change resets the field's heartbeat. */
 	pkz_rep_update(&rep, A, 30.0);
-	pkz_rep_collect(&rep, 100000, out, ARRAY_SIZE(out));
+	zassert_equal(pkz_rep_collect(&rep, 80000, out, ARRAY_SIZE(out)), 1);
 	zassert_equal(pkz_rep_next_due(&rep), 130000);
-	zassert_equal(pkz_rep_collect(&rep, 130000, out, ARRAY_SIZE(out)), 1);
-	zassert_equal(out[0].field, C);
-	zassert_equal(pkz_rep_next_due(&rep), 160000);
+	/* c.int is due; a.num, 50 s into its 60, rides along with it. */
+	zassert_equal(pkz_rep_collect(&rep, 130000, out, ARRAY_SIZE(out)), 2);
+	zassert_equal(out[0].field, A);
+	zassert_equal(out[1].field, C);
+	zassert_equal(pkz_rep_next_due(&rep), 190000);
+}
+
+ZTEST(sdk, test_heartbeat_rides_along)
+{
+	rep_reset();
+	pkz_rep_update(&rep, B, 1);
+	pkz_rep_update(&rep, C, 7);
+	pkz_rep_collect(&rep, 0, out, ARRAY_SIZE(out));
+
+	/* Three quarters of c.int's 120 s: not due on its own... */
+	zassert_equal(pkz_rep_collect(&rep, 90000, out, ARRAY_SIZE(out)), 0);
+	/* ...but it goes with b.bool's change rather than in an entry of its own. */
+	pkz_rep_update(&rep, B, 0);
+	zassert_equal(pkz_rep_collect(&rep, 90000, out, ARRAY_SIZE(out)), 2);
+	zassert_equal(out[1].field, C);
+	zassert_equal(out[1].v, 7.0);
+	zassert_equal(pkz_rep_next_due(&rep), 210000);
+	/* Short of three quarters, it waits. */
+	pkz_rep_update(&rep, B, 1);
+	zassert_equal(pkz_rep_collect(&rep, 170000, out, ARRAY_SIZE(out)), 1);
+	zassert_equal(out[0].field, B);
 }
 
 ZTEST(sdk, test_no_heartbeat_before_a_value)

@@ -38,21 +38,45 @@ bool pkz_rep_update(struct pkz_rep *r, size_t idx, double v)
 	return s->dirty;
 }
 
+/* Due once its heartbeat has passed; with `early`, once three quarters of it
+ * has. */
 static bool heartbeat_due(const struct pkz_field *f, const struct pkz_field_state *s,
-			  int64_t now_ms)
+			  int64_t now_ms, bool early)
 {
+	int64_t hb = (int64_t)f->heartbeat * 1000;
+
 	return f->heartbeat != 0 && s->has_cur && s->sent &&
-	       now_ms - s->sent_ms >= (int64_t)f->heartbeat * 1000;
+	       now_ms - s->sent_ms >= (early ? hb - hb / 4 : hb);
 }
 
+static bool owed(const struct pkz_rep *r, size_t i, int64_t now_ms, bool early)
+{
+	return (r->st[i].has_cur && r->st[i].dirty) ||
+	       heartbeat_due(&r->fields[i], &r->st[i], now_ms, early);
+}
+
+/*
+ * An entry costs some 16 bytes of its own (its map, ts and v) and is a frame
+ * of its own in Pulzr, so a heartbeat in its last quarter rides along with an
+ * entry that is going anyway rather than making one later. Heartbeats that
+ * ride together stay together, so a device's heartbeats gather into a few
+ * entries instead of one per field.
+ */
 size_t pkz_rep_collect(struct pkz_rep *r, int64_t now_ms, struct pkz_rep_value *out, size_t max)
 {
 	size_t n = 0;
+	bool going = false;
 
+	for (size_t i = 0; i < r->n && !going; i++) {
+		going = owed(r, i, now_ms, false);
+	}
+	if (!going) {
+		return 0;
+	}
 	for (size_t i = 0; i < r->n && n < max; i++) {
 		struct pkz_field_state *s = &r->st[i];
 
-		if (!(s->has_cur && s->dirty) && !heartbeat_due(&r->fields[i], s, now_ms)) {
+		if (!owed(r, i, now_ms, true)) {
 			continue;
 		}
 		out[n].field = i;

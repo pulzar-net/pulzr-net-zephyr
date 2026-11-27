@@ -215,7 +215,14 @@ menu "Readings and store"
 
 config PKZ_ENTRY_COALESCE_MS
 	int "Gather changes for this long into one entry"
-	default 1000
+	default 5000
+	help
+	  The first change opens an entry and everything else that changes in
+	  this long goes in it, with one timestamp. An entry costs some 16
+	  bytes of its own and is one frame in Pulzr, so a longer window bundles
+	  more readings per entry; the price is that a reading is stamped up to
+	  this much after it changed. Heartbeats in their last quarter ride
+	  along with an entry that is going anyway.
 
 config PKZ_BATCH_SECONDS
 	int "Close an up batch after this long"

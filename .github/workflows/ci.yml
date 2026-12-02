@@ -5,11 +5,14 @@ on:
     branches: [main]
   pull_request:
 
-# native_sim builds only on Linux. The self-hosted runner wipes its home after
-# every job, so each job sets Zephyr up again; the shallow checkouts are cached.
+permissions:
+  contents: read
+
+# native_sim builds only on Linux. A public repository runs on GitHub-hosted
+# runners only; each job sets Zephyr up again and the shallow checkouts are cached.
 jobs:
   manifest-tool:
-    runs-on: ${{ vars.RUNNER || 'ubuntu-latest' }}
+    runs-on: ${{ github.event.repository.private && vars.RUNNER || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -19,17 +22,17 @@ jobs:
       - run: python -m pytest -q scripts/tests
 
   native-sim:
-    runs-on: ${{ vars.RUNNER || 'ubuntu-latest' }}
+    runs-on: ${{ github.event.repository.private && vars.RUNNER || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v4
         with:
-          path: parkeze-net-zephyr
+          path: pulzr-net-zephyr
 
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
           cache: pip
-          cache-dependency-path: parkeze-net-zephyr/west.yml
+          cache-dependency-path: pulzr-net-zephyr/west.yml
 
       - name: Cache the Zephyr checkouts
         uses: actions/cache@v4
@@ -38,13 +41,13 @@ jobs:
             zephyr
             modules
             bootloader
-          key: zephyr-${{ hashFiles('parkeze-net-zephyr/west.yml') }}-native-sim
+          key: zephyr-${{ hashFiles('pulzr-net-zephyr/west.yml') }}-native-sim
 
       # native_sim needs only these; the Opta's HAL and libc are left out.
       - name: West workspace
         run: |
           pip install west ninja
-          west init -l parkeze-net-zephyr
+          west init -l pulzr-net-zephyr
           west config manifest.project-filter -- -cmsis_6,-hal_stm32,-picolibc
           west update --narrow -o=--depth=1
           pip install -r zephyr/scripts/requirements-base.txt \
@@ -57,5 +60,5 @@ jobs:
           ZEPHYR_TOOLCHAIN_VARIANT: host
         run: |
           west twister -p native_sim/native/64 \
-            -T parkeze-net-zephyr/tests -T parkeze-net-zephyr/samples \
+            -T pulzr-net-zephyr/tests -T pulzr-net-zephyr/samples \
             --inline-logs -v --outdir twister-out

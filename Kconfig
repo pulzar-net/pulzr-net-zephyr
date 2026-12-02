@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 menuconfig PARKEZE_NET
-	bool "Parkeze Net device SDK"
+	bool "Pulzr Net device SDK"
 	depends on NETWORKING
 	select NET_SOCKETS
 	select ZCBOR
@@ -44,7 +44,7 @@ menuconfig PARKEZE_NET
 	select PSA_WANT_ALG_PBKDF2_HMAC
 	select PSA_WANT_KEY_TYPE_PASSWORD
 	select BASE64
-	# TLS 1.2 with ECDHE-ECDSA to the broker; the Parkeze host's public
+	# TLS 1.2 with ECDHE-ECDSA to the broker; the Pulzr Net host's public
 	# chains also use P-384 and RSA signatures. The key schedule is PSA's
 	# TLS 1.2 PRF, which TLS 1.2 itself does not turn on: without it the
 	# handshake stops at the master secret and closes without an alert.
@@ -71,7 +71,7 @@ menuconfig PARKEZE_NET
 	  make a Kconfig dependency loop through the network symbols this
 	  selects.
 
-	  Makes the application a Parkeze Net IP device over the MQTT 5 binding
+	  Makes the application a Pulzr Net IP device over the MQTT 5 binding
 	  of device protocol v0: enrollment, the session, readings, events,
 	  state, settings, commands and firmware updates.
 
@@ -90,11 +90,11 @@ config PKZ_NET_HOST
 	  Where enrollment is posted. Firmware offers name this host too.
 
 config PKZ_NET_PORT
-	int "Parkeze Net HTTP(S) port"
+	int "Pulzr Net HTTP(S) port"
 	default 443
 
 config PKZ_NET_TLS
-	bool "Use TLS to the Parkeze Net host"
+	bool "Use TLS to the Pulzr Net host"
 	default y
 	help
 	  Turn off only for the local development stack, which serves
@@ -127,7 +127,7 @@ config PKZ_ANNOUNCE_PORT
 	depends on PKZ_ANNOUNCE
 
 config PKZ_HTTPS_CA_FILE
-	string "PEM roots that verify the Parkeze Net host"
+	string "PEM roots that verify the Pulzr Net host"
 	default ""
 	help
 	  Empty uses certs/https-roots.pem from this module: the public roots
@@ -198,7 +198,7 @@ config PKZ_SEC_TAG_BASE
 	default 4100
 	help
 	  The SDK uses three tags from here: the broker session, a renewed
-	  certificate on trial, and the Parkeze Net host's roots.
+	  certificate on trial, and the Pulzr Net host's roots.
 
 config PKZ_PSA_KEY_ID_BASE
 	hex "First PSA key id the SDK uses"

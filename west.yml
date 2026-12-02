@@ -1,8 +1,8 @@
-# A workspace of its own:  west init -l parkeze-net-zephyr && west update
+# A workspace of its own:  west init -l pulzr-net-zephyr && west update
 # An application adds this module to its own west.yml instead.
 manifest:
   self:
-    path: parkeze-net-zephyr
+    path: pulzr-net-zephyr
   remotes:
     - name: zephyrproject-rtos
       url-base: https://github.com/zephyrproject-rtos

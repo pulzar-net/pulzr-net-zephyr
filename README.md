@@ -1,12 +1,14 @@
-# parkeze-net-zephyr
+# pulzr-net-zephyr
 
-A Zephyr module that makes an application a Parkeze Net IP device, over the
+Docs: [oss.pulzr.net/pulzr-net-zephyr](https://oss.pulzr.net/pulzr-net-zephyr/)
+
+A Zephyr module that makes an application a Pulzr Net IP device, over the
 MQTT 5 binding of device protocol v0.
 
 It is an abstraction layer: it connects the device to the network and knows
 nothing about what the device is. What every field, event, command and setting
 means, and how it is shown, is the device type's package (`device.json`,
-`commands.json`), which reaches Parkeze Net from the device's repository. The
+`commands.json`), which reaches Pulzr Net from the device's repository. The
 firmware is built from the same files: the generator keeps only the tables the
 device runs by and the package hash it reports as `state.package`.
 
@@ -323,11 +325,11 @@ there and give modbus.config a bus with that id.
 All three build for `native_sim` and `arduino_opta/stm32h747xx/m7`:
 
 ```bash
-west build -b arduino_opta/stm32h747xx/m7 --sysbuild parkeze-net-zephyr/samples/controller
+west build -b arduino_opta/stm32h747xx/m7 --sysbuild pulzr-net-zephyr/samples/controller
 ```
 
-On `native_sim` the samples use the host's own sockets and the local stack from
-parkeze.net (`docker compose up`): enrollment at `http://localhost:5049`.
+On `native_sim` the samples use the host's own sockets and a network stack on the
+same machine: enrollment at `http://localhost:5049`.
 
 ## Tests
 
@@ -339,7 +341,7 @@ server: RTU over two emulated UARTs wired to each other, Modbus TCP on
 loopback. CI runs them on `native_sim`; locally they also run in QEMU:
 
 ```bash
-west build -b mps2/an385 parkeze-net-zephyr/tests/sdk -t run
+west build -b mps2/an385 pulzr-net-zephyr/tests/sdk -t run
 ```
 
 `scripts/tests` (pytest) covers the manifest generator.

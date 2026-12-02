@@ -1,0 +1,17 @@
+# The actions and the docs site's packages are bumped here; CI gates every
+# bump. Zephyr itself is pinned in west.yml and moved by hand, with the
+# applications that build against it.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+  # The docs site: the Pulzr docs theme, Astro and Starlight, in one pull request.
+  - package-ecosystem: npm
+    directory: /docs
+    schedule:
+      interval: weekly
+    groups:
+      docs:
+        patterns: ["*"]

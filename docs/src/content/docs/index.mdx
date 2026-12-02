@@ -1,0 +1,28 @@
+---
+title: pulzr-net-zephyr
+description: A Zephyr module that makes an application a Pulzr Net IP device over MQTT 5.
+template: splash
+---
+
+import { Hero, Features } from '@pulzr/docs-theme/components';
+
+<Hero
+	title="pulzr-net-zephyr"
+	tagline="A Zephyr module that connects an application to Pulzr Net and knows nothing about what the device is. Enrollment, the MQTT 5 session, readings with store and forward, commands, settings and firmware updates."
+	actions={[
+		{ text: 'Get started', link: '/pulzr-net-zephyr/using-it.html' },
+		{ text: 'Introduction', link: '/pulzr-net-zephyr/introduction.html', variant: 'minimal' },
+		{ text: 'GitHub', link: 'https://github.com/pulzar-net/pulzr-net-zephyr', variant: 'minimal' },
+	]}
+/>
+
+<Features
+	items={[
+		{ title: 'Enrollment', body: 'A P-256 key in PSA secure storage, a CSR and one HTTPS call, or adoption by a PulzrOS gateway on the LAN.', link: '/pulzr-net-zephyr/introduction.html' },
+		{ title: 'Store and forward', body: 'Every reading and event goes through a flash partition, so nothing is lost while the network is away.', link: '/pulzr-net-zephyr/introduction.html' },
+		{ title: 'Commands and settings', body: 'Declared in the device type\'s package; the SDK refuses what the package forbids before the handler runs.', link: '/pulzr-net-zephyr/using-it.html' },
+		{ title: 'Firmware updates', body: 'Range downloads into MCUboot\'s secondary slot, checked by size and SHA-256, rolled back unless confirmed.', link: '/pulzr-net-zephyr/introduction.html' },
+		{ title: 'Modbus bridge', body: 'RS-485 and Modbus TCP units reported alongside the device, and bus scans.', link: '/pulzr-net-zephyr/modbus.html' },
+		{ title: 'Tested on native_sim', body: 'ztest against independent CBOR bytes, mutual TLS on loopback and Zephyr\'s own Modbus server.', link: '/pulzr-net-zephyr/tests.html' },
+	]}
+/>

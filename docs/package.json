@@ -1,0 +1,15 @@
+{
+  "name": "pulzr-net-zephyr-docs",
+  "private": true,
+  "type": "module",
+  "description": "The pulzr-net-zephyr documentation site: Starlight with the Pulzr docs theme.",
+  "scripts": {
+    "dev": "astro dev",
+    "build": "astro build"
+  },
+  "dependencies": {
+    "@astrojs/starlight": "0.43.1",
+    "@pulzr/docs-theme": "0.6.1",
+    "astro": "7.4.13"
+  }
+}

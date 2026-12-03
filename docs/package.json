@@ -8,8 +8,8 @@
     "build": "astro build"
   },
   "dependencies": {
-    "@astrojs/starlight": "0.43.1",
-    "@pulzr/docs-theme": "0.6.1",
+    "@astrojs/starlight": "0.43.2",
+    "@pulzr/docs-theme": "0.6.6",
     "astro": "7.4.13"
   }
 }

@@ -9,7 +9,7 @@
   },
   "dependencies": {
     "@astrojs/starlight": "0.43.2",
-    "@pulzr/docs-theme": "0.6.6",
-    "astro": "7.4.13"
+    "@pulzr/docs-theme": "0.6.7",
+    "astro": "7.4.14"
   }
 }

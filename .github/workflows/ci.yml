@@ -15,7 +15,7 @@ jobs:
     runs-on: ${{ github.event.repository.private && vars.RUNNER || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: '3.12'
       - run: pip install pytest
@@ -28,14 +28,14 @@ jobs:
         with:
           path: pulzr-net-zephyr
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: '3.12'
           cache: pip
           cache-dependency-path: pulzr-net-zephyr/west.yml
 
       - name: Cache the Zephyr checkouts
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             zephyr

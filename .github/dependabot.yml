@@ -7,6 +7,9 @@ updates:
     directory: /
     schedule:
       interval: weekly
+    groups:
+      github-actions:
+        patterns: ["*"]
   # The docs site: the Pulzr docs theme, Astro and Starlight, in one pull request.
   - package-ecosystem: npm
     directory: /docs

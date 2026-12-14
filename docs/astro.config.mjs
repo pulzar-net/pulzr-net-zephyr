@@ -4,7 +4,7 @@
 import { defineConfig } from 'astro/config';
 import starlight from '@astrojs/starlight';
 import { pulzarPlugins } from '@pulzr/docs-theme';
-import sidebar from './sidebar.mjs';
+import tabs from './tabs.mjs';
 
 export default defineConfig({
 	site: 'https://oss.pulzr.net',
@@ -14,8 +14,10 @@ export default defineConfig({
 		starlight({
 			title: 'pulzr-net-zephyr',
 			description: 'A Zephyr module that makes an application a Pulzr Net IP device over MQTT 5.',
-			plugins: pulzarPlugins({ project: 'pulzr-net-zephyr' }),
-			sidebar,
+			plugins: pulzarPlugins({
+				project: 'pulzr-net-zephyr',
+				tabs,
+			}),
 		}),
 	],
 });
